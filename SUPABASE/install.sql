@@ -54,7 +54,7 @@ begin
  if not found or k.key_hash is null then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
  if k.locked_until>now() then return jsonb_build_object('ok',false,'code','locked'); end if;
  if k.locked_until is not null then k.failures:=0; end if;
- if p_key is null or octet_length(p_key)>72 or length(p_key)<20 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
+ if p_key is null or octet_length(p_key)>72 or length(p_key)<18 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
   update admin_private.admin_staff set failures=least(k.failures+1,5),locked_until=case when k.failures+1>=5 then now()+interval '10 minutes' else null end where user_id=auth.uid();
   return jsonb_build_object('ok',false,'code','invalid');
  end if;
