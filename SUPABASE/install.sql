@@ -86,7 +86,7 @@ begin
    'stories',(select count(*) from public.stories where expires_at>now()),'albums',(select count(*) from public.photo_albums),
    'market_cases',(select count(*) from public.marketplace_cases where state='open'),
    'maintenance',coalesce((select enabled from public.site_maintenance where id=1),false),
-   'growth',(select coalesce(jsonb_agg(jsonb_build_object('day',d.day::date,'count',coalesce(a.n,0)) order by d.day),'[]'::jsonb) from generate_series(current_date-13,current_date,interval '1 day') d(day) left join (select created_at::date day,count(*) n from public.accounts where created_at>=current_date-13 group by 1) a on a.day=d.day::date));
+   'growth',(select coalesce(jsonb_agg(jsonb_build_object('day',d.registration_day::date,'count',coalesce(a.n,0)) order by d.registration_day),'[]'::jsonb) from generate_series(current_date-13,current_date,interval '1 day') as d(registration_day) left join (select created_at::date as registration_day,count(*) as n from public.accounts where created_at>=current_date-13 group by 1) a on a.registration_day=d.registration_day::date));
  end if;
  if r='analyst' then raise exception 'Analyst has aggregate access only' using errcode='42501'; end if;
  case p_section
