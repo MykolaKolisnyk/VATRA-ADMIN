@@ -193,6 +193,35 @@ function reportPhoto(id,path,alt){
  const wrap=el('div','report-photo'),img=el('img','report-image');img.alt=alt;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>wrap.replaceChildren(el('p','muted','Фотографія недоступна або видалена.')),{once:true});img.src=url;
  const link=el('a','report-image-link','Відкрити фотографію ↗');link.href=url;link.target='_blank';link.rel='noopener noreferrer';wrap.append(img,link);return wrap;
 }
+function reportEvidenceDescriptor(r){
+ const id=String(r.target),path=r.photo_path,bucket=r.evidence_bucket;
+ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+ if(!/^[1-9][0-9]{0,18}$/.test(id)||typeof path!=='string'||r.category!=='specific_photo')return null;
+ const p=path.split('/'),filename=p[p.length-1],dot=filename.lastIndexOf('.');
+ if(dot<0||!uuid.test(filename.slice(0,dot))||!['jpg','jpeg','png','webp'].includes(filename.slice(dot+1)))return null;
+ if(bucket==='post-images'&&uuid.test(String(r.post_id))&&!r.album_id&&!r.album_photo_id&&p.length===3&&p[0]===id&&p[1]==='posts'&&filename.slice(dot+1)!=='jpeg')return {bucket,path,kind:'image'};
+ if(bucket==='album-photos'&&!r.post_id&&uuid.test(String(r.album_id))&&uuid.test(String(r.album_photo_id))&&p.length===4&&p[0]===id&&p[1]==='albums'&&p[2]===r.album_id)return {bucket,path,kind:'image'};
+ return null;
+}
+function privateReportPhoto(r){
+ const m=reportEvidenceDescriptor(r);
+ if(!m)return el('p','muted','Фотографія недоступна або некоректне посилання.');
+ const wrap=el('div','report-photo'),session=boundSession,tick=epoch;
+ const current=()=>role==='owner'&&boundSession===session&&epoch===tick&&wrap.isConnected;
+ const failure=()=>{if(current())wrap.replaceChildren(el('p','muted','Фотографію видалено або доступ до неї недоступний.'),btn('Повторити',loadPhoto))};
+ async function loadPhoto(){
+  if(!current())return;wrap.replaceChildren(el('p','muted','Завантаження фотографії…'));
+  try{
+   const url=await signedMediaUrl(m);if(!current())return;
+   const img=el('img','report-image');img.alt='Фото, на яке подано скаргу';img.decoding='async';img.referrerPolicy='no-referrer';img.addEventListener('error',failure,{once:true});img.src=url;
+   const open=btn('Відкрити оригінал',async()=>{if(!current())return;try{const fresh=await signedMediaUrl(m);if(!current())return;const a=el('a','report-image-link','Відкрити оригінал');a.href=fresh;a.target='_blank';a.rel='noopener noreferrer';open.replaceWith(a);a.focus()}catch{failure()}});
+   wrap.replaceChildren(img,open);
+  }catch{failure()}
+ }
+ wrap.append(el('p','muted','Завантаження фотографії…'));
+ if(typeof IntersectionObserver==='function'){const observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)){observer.disconnect();loadPhoto()}},{rootMargin:'150px'});observer.observe(wrap)}else queueMicrotask(loadPhoto);
+ return wrap;
+}
 function renderReports(d){
  const content=$('content'),toolbar=el('form','toolbar'),input=el('input','report-search');input.type='search';input.placeholder='Ім’я, VATRA ID або причина скарги';input.setAttribute('aria-label','Пошук скарг');input.value=search;
  const submit=el('button','primary','Знайти');submit.type='submit';toolbar.append(input,submit);
@@ -201,16 +230,17 @@ function renderReports(d){
  const rows=Array.isArray(d)?d:[],stream=el('div','report-stream');
  if(!rows.length)stream.append(el('div','empty','Скарг не знайдено.'));
  for(const r of rows.slice(0,50)){
-  const market=r.source==='marketplace',source=market?'cases':'reports',photo=!market&&(r.category==='specific_photo'||Boolean(r.photo_path)),post=!market&&r.category==='specific_post';
-  const type=market?(r.category==='appeal'?'Апеляція щодо оголошення':'Скарга на оголошення'):photo?'Скарга на фотографію профілю':post?'Скарга на допис':'Скарга на профіль';
+  const market=r.source==='marketplace',source=market?'cases':'reports',photo=!market&&(r.category==='specific_photo'||Boolean(r.photo_path)),post=!market&&r.category==='specific_post',album=!market&&r.category==='specific_album';
+  const type=market?(r.category==='appeal'?'Апеляція щодо оголошення':'Скарга на оголошення'):photo?(r.post_id?'Скарга на фото допису':r.album_photo_id?'Скарга на фото альбому':'Скарга на фотографію профілю'):album?'Скарга на альбом':post?'Скарга на допис':'Скарга на профіль';
   const card=el('article','report-card'),head=el('div','report-card-head'),heading=el('div','report-heading');
   heading.append(el('h2','report-title',type),formatValue('created_at',r.created_at));head.append(heading,pill(r.status));card.append(head);
   const people=el('div','report-people'),reporter=el('div','report-party'),target=el('div','report-party');reporter.append(el('span','report-label','Хто подав'),reportPerson(r.reporter,r.reporter_name,r.reporter_avatar_path));target.append(el('span','report-label',market?'Продавець':'На кого поскаржилися'),reportPerson(r.target,r.target_name,r.target_avatar_path));people.append(reporter,target);card.append(people);
   const evidence=el('div','report-evidence');evidence.append(el('h3','report-label','Матеріал скарги'));
-  if(photo)evidence.append(reportPhoto(r.target,r.photo_path,'Фотографія, на яку подано скаргу'));
+  if(photo){if(r.post_id||r.album_id||r.album_photo_id)evidence.append(privateReportPhoto(r));else evidence.append(reportPhoto(r.target,r.photo_path,'Фотографія, на яку подано скаргу'));if(r.album_title)evidence.append(el('strong','report-material-title',r.album_title));if(r.photo_caption)evidence.append(el('p','report-copy',r.photo_caption));}
+  else if(album){evidence.append(el('strong','report-material-title',r.album_title||'Альбом недоступний'));if(r.album_description)evidence.append(el('p','report-copy',r.album_description));if(r.album_id)evidence.append(el('small','muted','ID альбому: '+r.album_id));}
   else if(market){evidence.append(el('strong','report-material-title',r.title||'Оголошення недоступне'));if(r.description)evidence.append(el('p','report-copy',r.description));if(r.listing_id)evidence.append(el('small','muted','ID оголошення: '+r.listing_id))}
   else if(post)evidence.append(el('p','muted','Запис не містить ідентифікатора конкретного допису. Не показуємо інший допис замість оригіналу.'));
-  const reason=el('div','report-reason');reason.append(el('h3','report-label','Причина скарги'),el('p','report-copy',r.reason||'Причину не вказано'));if(r.details){reason.append(el('h3','report-label','Додатковий опис'),el('p','report-copy',r.details))}const main=el('div','report-main');main.append(reason);if(photo||post||market)main.append(evidence);card.append(main);
+  const reason=el('div','report-reason');reason.append(el('h3','report-label','Причина скарги'),el('p','report-copy',r.reason||'Причину не вказано'));if(r.details){reason.append(el('h3','report-label','Додатковий опис'),el('p','report-copy',r.details))}const main=el('div','report-main');main.append(reason);if(photo||post||market||album)main.append(evidence);card.append(main);
   if(r.resolution){const resolution=el('div','report-resolution');resolution.append(el('h3','report-label','Рішення адміністрації'),el('p','report-copy',String(r.resolution).replace(/^accepted:\s*/,'').replace(/^dismissed:\s*/,'')));card.append(resolution)}
   const foot=el('div','report-actions');if(r.status==='open'){const label=type+' · '+(r.target_name||r.target||r.id);foot.append(btn(market?'Вирішити':'Прийняти',()=>openAction(market?'Вирішити звернення':'Прийняти скаргу',market?'case_resolve':'report_resolve',r.id,market?'resolved':'accepted',null,label),'primary'),btn('Відхилити',()=>openAction('Відхилити',market?'case_resolve':'report_resolve',r.id,'dismissed',null,label),'danger'))}
   if(/^[1-9][0-9]{0,18}$/.test(String(r.target)))foot.append(btn('До користувача',()=>go('users',String(r.target))));

@@ -153,6 +153,37 @@ create or replace function public.vatra_my_restriction() returns jsonb language 
 revoke all on function admin_private.my_restriction(),public.vatra_my_restriction() from public,anon,authenticated;
 grant execute on function admin_private.my_restriction(),public.vatra_my_restriction() to authenticated;
 
+-- Enable only after VATRA's exact post/album reference constraints and INSERT policies are installed.
+-- A regular member never receives additional storage privileges. Only a currently
+-- unlocked owner can sign the exact private photo identified by a submitted report.
+create or replace function admin_private.can_read_report_photo(p_bucket text,p_path text)
+returns boolean language plpgsql stable security definer set search_path='' as $fn$
+begin
+ if p_bucket not in ('post-images','album-photos') or p_path is null or length(p_path)>500 then return false; end if;
+ if auth.uid() is null then return false; end if;
+ begin
+  if admin_private.require_staff()<>'owner' then return false; end if;
+ exception when insufficient_privilege then return false;
+ end;
+ return exists(
+  select 1 from public.profile_reports r
+  where r.category='specific_photo' and r.photo_path=p_path
+  and (
+    (p_bucket='post-images' and to_jsonb(r)->>'post_id' is not null and to_jsonb(r)->>'album_id' is null and to_jsonb(r)->>'album_photo_id' is null
+     and p_path ~ ('^'||r.target_vatra_id::text||'/posts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|png|webp)$'))
+    or
+    (p_bucket='album-photos' and to_jsonb(r)->>'album_id' is not null and to_jsonb(r)->>'album_photo_id' is not null and to_jsonb(r)->>'post_id' is null
+     and p_path ~ ('^'||r.target_vatra_id::text||'/albums/'||(to_jsonb(r)->>'album_id')||'/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|jpeg|png|webp)$'))
+  )
+ );
+end;
+$fn$;
+revoke all on function admin_private.can_read_report_photo(text,text) from public,anon,authenticated;
+grant execute on function admin_private.can_read_report_photo(text,text) to authenticated;
+drop policy if exists vatra_admin_exact_report_photo on storage.objects;
+create policy vatra_admin_exact_report_photo on storage.objects for select to authenticated
+using (bucket_id in ('post-images','album-photos') and admin_private.can_read_report_photo(bucket_id,name));
+
 create or replace function admin_private.read_data(p_section text,p_search text,p_filter text,p_offset integer) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare r text; result jsonb; q text:=left(coalesce(p_search,''),200); f text:=coalesce(p_filter,''); o integer:=greatest(0,least(coalesce(p_offset,0),100000));
@@ -195,24 +226,29 @@ begin
  with combined as (
   select 'profile'::text source, pr.id::text id, pr.target_vatra_id target, a.vatra_id reporter,
    pr.category,pr.reason,pr.details,pr.photo_path,null::text listing_id,null::text title,null::text description,
+   to_jsonb(pr)->>'post_id' post_id,to_jsonb(pr)->>'album_id' album_id,to_jsonb(pr)->>'album_photo_id' album_photo_id,
    pr.created_at,pr.resolution,case when pr.resolved_at is null then 'open' when pr.resolution like 'dismissed:%' then 'dismissed' else 'resolved' end status
   from public.profile_reports pr left join public.accounts a on a.user_id=pr.reporter_user_id
   union all
-  select 'marketplace',c.id::text,c.seller_vatra_id,a.vatra_id,c.kind,c.reason,null::text,null::text,c.listing_id::text,l.title,left(l.description,2000),c.created_at,c.resolution,c.state
+  select 'marketplace',c.id::text,c.seller_vatra_id,a.vatra_id,c.kind,c.reason,null::text,null::text,c.listing_id::text,l.title,left(l.description,2000),null::text,null::text,null::text,c.created_at,c.resolution,c.state
   from public.marketplace_cases c left join public.accounts a on a.user_id=c.submitter left join public.marketplace_listings l on l.id=c.listing_id
  ), named as (
-  select c.source,c.id,c.target::text target,c.reporter::text reporter,c.category,c.reason,c.details,c.photo_path,c.listing_id,c.title,c.description,c.created_at,c.resolution,c.status,
+  select c.source,c.id,c.target::text target,c.reporter::text reporter,c.category,c.reason,c.details,c.photo_path,c.listing_id,c.title,c.description,c.created_at,c.resolution,c.status,c.post_id,c.album_id,c.album_photo_id,
+   al.title album_title,left(al.description,2000) album_description,left(ap.caption,1500) photo_caption,
+   case when c.post_id is not null and c.photo_path is not null then 'post-images' when c.album_photo_id is not null and c.photo_path is not null then 'album-photos' end evidence_bucket,
    coalesce(nullif(btrim(concat_ws(' ',ur.raw_user_meta_data->>'first_name',ur.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) reporter_name,
    coalesce(nullif(btrim(concat_ws(' ',ut.raw_user_meta_data->>'first_name',ut.raw_user_meta_data->>'last_name')),''),nullif(btrim(pt.display_name),'')) target_name,
    case when mt.avatar_path ~ ('^'||c.target::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mt.avatar_path end target_avatar_path,
    case when mr.avatar_path ~ ('^'||c.reporter::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mr.avatar_path end reporter_avatar_path
   from combined c
+  left join public.photo_albums al on al.id::text=c.album_id and al.owner_vatra_id=c.target
+  left join public.album_photos ap on ap.id::text=c.album_photo_id and ap.album_id=al.id and ap.owner_vatra_id=c.target and ap.media_path=c.photo_path
   left join public.accounts ar on ar.vatra_id=c.reporter left join auth.users ur on ur.id=ar.user_id left join public.public_profiles pr on pr.vatra_id=c.reporter left join public.profile_media mr on mr.vatra_id=c.reporter
   left join public.accounts at on at.vatra_id=c.target left join auth.users ut on ut.id=at.user_id left join public.public_profiles pt on pt.vatra_id=c.target left join public.profile_media mt on mt.vatra_id=c.target
  )
  select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.source,x.id desc) into result from (
   select * from named where (f='' or status=f)
-  and (q='' or id=q or target=q or reporter=q or listing_id=q or strpos(lower(concat_ws(' ',reporter_name,target_name,reason,details,title)),lower(q))>0)
+  and (q='' or id=q or target=q or reporter=q or listing_id=q or post_id=q or album_id=q or strpos(lower(concat_ws(' ',reporter_name,target_name,reason,details,title,album_title)),lower(q))>0)
   order by created_at desc,source,id desc limit 51 offset o
  ) x;
  when 'posts' then select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id desc) into result from (
