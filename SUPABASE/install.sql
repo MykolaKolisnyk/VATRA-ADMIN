@@ -51,12 +51,27 @@ begin
  r:=admin_private.current_staff();
  sid:=(auth.jwt()->>'session_id')::uuid;
  select * into k from admin_private.admin_staff where user_id=auth.uid() for update;
- if not found or k.key_hash is null then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
+ if not found then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
  if k.locked_until>now() then return jsonb_build_object('ok',false,'code','locked'); end if;
  if k.locked_until is not null then k.failures:=0; end if;
- if p_key is null or octet_length(p_key)>72 or length(p_key)<18 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
-  update admin_private.admin_staff set failures=least(k.failures+1,5),locked_until=case when k.failures+1>=5 then now()+interval '10 minutes' else null end where user_id=auth.uid();
-  return jsonb_build_object('ok',false,'code','invalid');
+ -- The dedicated owner uses the password already verified by Supabase Auth.
+ -- Do not copy Auth password hashes or accept OTP/recovery/OAuth as password login.
+ if k.role='owner' and k.key_hash is null and exists(
+  select 1 from auth.users u where u.id=auth.uid() and lower(u.email)='admin@vatra.example'
+ ) then
+  if (auth.jwt()->>'client_id') is not null or not exists(
+   select 1 from jsonb_array_elements(case when jsonb_typeof(auth.jwt()->'amr')='array' then auth.jwt()->'amr' else '[]'::jsonb end) m
+   where m->>'method'='password'
+   and case when (m->>'timestamp') ~ '^[0-9]{1,12}$' then
+     (m->>'timestamp')::numeric between extract(epoch from now())-300 and extract(epoch from now())+30
+     else false end
+  ) then return jsonb_build_object('ok',false,'code','fresh_password_required'); end if;
+ else
+  if k.key_hash is null then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
+  if p_key is null or octet_length(p_key)>72 or length(p_key)<18 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
+   update admin_private.admin_staff set failures=least(k.failures+1,5),locked_until=case when k.failures+1>=5 then now()+interval '10 minutes' else null end where user_id=auth.uid();
+   return jsonb_build_object('ok',false,'code','invalid');
+  end if;
  end if;
  update admin_private.admin_staff set failures=0,locked_until=null,unlocked_session_id=sid,unlocked_until=now()+interval '30 minutes' where user_id=auth.uid();
  insert into admin_private.admin_audit(actor,action,target,reason) values(auth.uid(),'admin_unlock',auth.uid()::text,'Access key verified');
