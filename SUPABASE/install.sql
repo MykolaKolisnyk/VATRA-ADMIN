@@ -3,37 +3,32 @@
 begin;
 create schema if not exists admin_private;
 revoke all on schema admin_private from public, anon, authenticated;
-create table if not exists admin_private.staff (
+create table if not exists admin_private.admin_staff (
  user_id uuid primary key references auth.users(id) on delete cascade,
  role text not null check(role in ('owner','moderator','analyst')),
- created_at timestamptz not null default now()
+ created_at timestamptz not null default now(),
+ key_hash text,
+ failures integer not null default 0 check(failures between 0 and 5),
+ locked_until timestamptz,
+ unlocked_session_id uuid,
+ unlocked_until timestamptz,
+ check((unlocked_session_id is null)=(unlocked_until is null))
 );
-create table if not exists admin_private.audit (
+create table if not exists admin_private.admin_audit (
  id bigint generated always as identity primary key,
  actor uuid not null, action text not null, target text not null,
  reason text not null, before_data jsonb, after_data jsonb,
  created_at timestamptz not null default now()
 );
-alter table admin_private.staff enable row level security;
-alter table admin_private.audit enable row level security;
+alter table admin_private.admin_staff enable row level security;
+alter table admin_private.admin_audit enable row level security;
 revoke all on all tables in schema admin_private from public, anon, authenticated;
-create table if not exists admin_private.access_keys (
- user_id uuid primary key references admin_private.staff(user_id) on delete cascade,
- key_hash text not null, failures integer not null default 0, locked_until timestamptz
-);
-create table if not exists admin_private.unlocks (
- session_id uuid primary key, user_id uuid not null references admin_private.staff(user_id) on delete cascade,
- expires_at timestamptz not null
-);
-alter table admin_private.access_keys enable row level security;
-alter table admin_private.unlocks enable row level security;
-revoke all on admin_private.access_keys,admin_private.unlocks from public,anon,authenticated;
 create or replace function admin_private.current_staff() returns text
 language plpgsql security definer set search_path='' as $$
 declare r text;
 begin
  if auth.uid() is null then raise exception 'VATRA session required' using errcode='42501'; end if;
- select s.role into r from admin_private.staff s join auth.users u on u.id=s.user_id
+ select s.role into r from admin_private.admin_staff s join auth.users u on u.id=s.user_id
  where s.user_id=auth.uid() and u.email_confirmed_at is not null and u.deleted_at is null and (u.banned_until is null or u.banned_until<=now())
  and exists(select 1 from auth.sessions z where z.user_id=u.id and z.id::text=auth.jwt()->>'session_id' and (z.not_after is null or z.not_after>now()));
  if r is null then raise exception 'Administrator access denied' using errcode='42501'; end if;
@@ -44,36 +39,34 @@ language plpgsql security definer set search_path='' as $$
 declare r text;
 begin
  r:=admin_private.current_staff();
- if not exists(select 1 from admin_private.unlocks x where x.user_id=auth.uid() and x.session_id::text=auth.jwt()->>'session_id' and x.expires_at>now()) then
+ if not exists(select 1 from admin_private.admin_staff x where x.user_id=auth.uid() and x.unlocked_session_id::text=auth.jwt()->>'session_id' and x.unlocked_until>now()) then
   raise exception 'Administrator access key required' using errcode='42501';
  end if;
  return r;
 end; $$;
 create or replace function admin_private.unlock(p_key text) returns jsonb
 language plpgsql security definer set search_path='' as $$
-declare r text; k admin_private.access_keys%rowtype; sid uuid;
+declare r text; k admin_private.admin_staff%rowtype; sid uuid;
 begin
  r:=admin_private.current_staff();
  sid:=(auth.jwt()->>'session_id')::uuid;
- select * into k from admin_private.access_keys where user_id=auth.uid() for update;
- if not found then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
+ select * into k from admin_private.admin_staff where user_id=auth.uid() for update;
+ if not found or k.key_hash is null then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
  if k.locked_until>now() then return jsonb_build_object('ok',false,'code','locked'); end if;
  if k.locked_until is not null then k.failures:=0; end if;
- if p_key is null or octet_length(p_key)>72 or length(p_key)<12 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
-  update admin_private.access_keys set failures=k.failures+1,locked_until=case when k.failures+1>=5 then now()+interval '10 minutes' else null end where user_id=auth.uid();
+ if p_key is null or octet_length(p_key)>72 or length(p_key)<20 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
+  update admin_private.admin_staff set failures=least(k.failures+1,5),locked_until=case when k.failures+1>=5 then now()+interval '10 minutes' else null end where user_id=auth.uid();
   return jsonb_build_object('ok',false,'code','invalid');
  end if;
- update admin_private.access_keys set failures=0,locked_until=null where user_id=auth.uid();
- delete from admin_private.unlocks where expires_at<=now();
- insert into admin_private.unlocks(session_id,user_id,expires_at) values(sid,auth.uid(),now()+interval '30 minutes') on conflict(session_id) do update set expires_at=excluded.expires_at,user_id=excluded.user_id;
- insert into admin_private.audit(actor,action,target,reason) values(auth.uid(),'admin_unlock',auth.uid()::text,'Access key verified');
+ update admin_private.admin_staff set failures=0,locked_until=null,unlocked_session_id=sid,unlocked_until=now()+interval '30 minutes' where user_id=auth.uid();
+ insert into admin_private.admin_audit(actor,action,target,reason) values(auth.uid(),'admin_unlock',auth.uid()::text,'Access key verified');
  return jsonb_build_object('ok',true,'role',r,'expires_in',1800);
 end; $$;
 create or replace function admin_private.lock_panel() returns boolean
 language plpgsql security definer set search_path='' as $$
 begin
  perform admin_private.current_staff();
- delete from admin_private.unlocks where user_id=auth.uid() and session_id::text=auth.jwt()->>'session_id';
+ update admin_private.admin_staff set unlocked_session_id=null,unlocked_until=null where user_id=auth.uid() and unlocked_session_id::text=auth.jwt()->>'session_id';
  return true;
 end; $$;
 create or replace function public.admin_unlock(p_key text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.unlock(p_key); $$;
@@ -100,7 +93,7 @@ begin
  when 'users' then select jsonb_agg(to_jsonb(x)) into result from (select a.vatra_id::text id,coalesce(p.display_name,'Без імені') name,a.created_at,
   case when s.state='deleted' then 'deleted' when s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) then 'blocked' else 'active' end status,
   s.blocked_until,(v.vatra_id is not null) verified,(st.user_id is not null) staff
-  from public.accounts a left join public.public_profiles p using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.staff st on st.user_id=a.user_id
+  from public.accounts a left join public.public_profiles p using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.admin_staff st on st.user_id=a.user_id
   where (q='' or a.vatra_id::text=q or strpos(lower(coalesce(p.display_name,'')),lower(q))>0)
   and (f='' or f='verified' and v.vatra_id is not null or f='blocked' and s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) or f='active' and (s.state is null or s.state='blocked' and s.blocked_until<=now())) order by a.created_at desc,a.vatra_id desc limit 51 offset o) x;
  when 'reports' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,target_vatra_id::text target,category,reason,details,photo_path,created_at,resolution,resolved_at,case when resolved_at is null then 'open' else 'resolved' end status from public.profile_reports where (f='' or f='open' and resolved_at is null or f='resolved' and resolved_at is not null) and (q='' or id::text=q or target_vatra_id::text=q or strpos(lower(reason),lower(q))>0) order by created_at desc,id desc limit 51 offset o) x;
@@ -110,8 +103,8 @@ begin
  when 'stories' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,author_vatra_id::text target,left(body,500) body,created_at,expires_at,case when expires_at>now() then 'active' else 'expired' end status from public.stories where visibility='public' and (q='' or id::text=q or author_vatra_id::text=q) and (f='' or f='active' and expires_at>now() or f='expired' and expires_at<=now()) order by created_at desc,id desc limit 51 offset o) x;
  when 'market' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,seller_vatra_id::text target,title,price::text,currency,moderation_status status,moderation_reason reason,created_at from public.marketplace_listings where (f='' or moderation_status=f) and (q='' or id::text=q or seller_vatra_id::text=q or strpos(lower(title),lower(q))>0) order by created_at desc,id desc limit 51 offset o) x;
  when 'cases' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,listing_id::text listing_id,seller_vatra_id::text target,kind,reason,state status,resolution,created_at from public.marketplace_cases where (f='' or state=f) and (q='' or id::text=q or listing_id::text=q or seller_vatra_id::text=q) order by created_at desc,id desc limit 51 offset o) x;
- when 'audit' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,actor::text,action,target,reason,created_at from admin_private.audit where (q='' or target=q or strpos(lower(action),lower(q))>0) and (r='owner' or actor=auth.uid()) order by id desc limit 51 offset o) x;
- when 'staff' then if r<>'owner' then raise exception 'Owner only' using errcode='42501'; end if; select jsonb_agg(to_jsonb(x)) into result from (select s.user_id::text id,s.role,a.vatra_id::text target,p.display_name name,s.created_at from admin_private.staff s left join public.accounts a on a.user_id=s.user_id left join public.public_profiles p on p.vatra_id=a.vatra_id order by s.created_at desc,s.user_id limit 51 offset o) x;
+ when 'audit' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,actor::text,action,target,reason,created_at from admin_private.admin_audit where (q='' or target=q or strpos(lower(action),lower(q))>0) and (r='owner' or actor=auth.uid()) order by id desc limit 51 offset o) x;
+ when 'staff' then if r<>'owner' then raise exception 'Owner only' using errcode='42501'; end if; select jsonb_agg(to_jsonb(x)) into result from (select s.user_id::text id,s.role,a.vatra_id::text target,p.display_name name,s.created_at from admin_private.admin_staff s left join public.accounts a on a.user_id=s.user_id left join public.public_profiles p on p.vatra_id=a.vatra_id order by s.created_at desc,s.user_id limit 51 offset o) x;
  else raise exception 'Unknown section'; end case;
  return coalesce(result,'[]'::jsonb);
 end; $$;
@@ -126,7 +119,7 @@ begin
   vid:=p_target::bigint;
   select a.user_id into target_user from public.accounts a where a.vatra_id=vid for update;
   if target_user is null then raise exception 'Account not found'; end if;
-  if target_user=auth.uid() or exists(select 1 from admin_private.staff where user_id=target_user) then raise exception 'Protected administrator account'; end if;
+  if target_user=auth.uid() or exists(select 1 from admin_private.admin_staff where user_id=target_user) then raise exception 'Protected administrator account'; end if;
   if exists(select 1 from public.account_states where vatra_id=vid and state='deleted') then raise exception 'Deleted account'; end if;
   if p_action in ('ban','unban') then
    if r<>'owner' then raise exception 'Owner only' using errcode='42501'; end if;
@@ -147,11 +140,11 @@ begin
    new_data:=jsonb_build_object('verified',p_action='verify');
   else
    if r<>'owner' or p_value not in ('moderator','analyst') then raise exception 'Owner only / invalid role'; end if;
-   insert into admin_private.staff(user_id,role) values(target_user,p_value); new_data:=jsonb_build_object('role',p_value);
+   insert into admin_private.admin_staff(user_id,role) values(target_user,p_value); new_data:=jsonb_build_object('role',p_value);
   end if;
  elsif p_action='staff_remove' then
   if r<>'owner' then raise exception 'Owner only'; end if; uid:=p_target::uuid;
-  delete from admin_private.staff where user_id=uid and role<>'owner' and user_id<>auth.uid() returning jsonb_build_object('role',role) into old_data;
+  delete from admin_private.admin_staff where user_id=uid and role<>'owner' and user_id<>auth.uid() returning jsonb_build_object('role',role) into old_data;
   if not found then raise exception 'Protected or missing staff'; end if;
  elsif p_action='report_resolve' then
   if p_value not in ('accepted','dismissed') then raise exception 'Invalid resolution'; end if;
@@ -182,7 +175,7 @@ begin
   insert into public.site_maintenance(id,enabled) values(1,p_value::boolean) on conflict(id) do update set enabled=excluded.enabled;
   new_data:=jsonb_build_object('enabled',p_value::boolean);
  else raise exception 'Unknown action'; end if;
- insert into admin_private.audit(actor,action,target,reason,before_data,after_data) values(auth.uid(),p_action,p_target,why,old_data,new_data);
+ insert into admin_private.admin_audit(actor,action,target,reason,before_data,after_data) values(auth.uid(),p_action,p_target,why,old_data,new_data);
  return jsonb_build_object('ok',true);
 end; $$;
 -- Public RPC wrappers run with caller rights. Privileged logic lives outside exposed schema.
