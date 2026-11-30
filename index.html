@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; connect-src https://cxrcycxrlkufozomsxcs.supabase.co https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data: https://cxrcycxrlkufozomsxcs.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline'; connect-src https://cxrcycxrlkufozomsxcs.supabase.co https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; img-src 'self' data: https://cxrcycxrlkufozomsxcs.supabase.co; media-src https://cxrcycxrlkufozomsxcs.supabase.co; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>VATRA Admin — Центр керування</title>
 <link rel="icon" type="image/svg+xml" href="logo/logo_app-icon.svg">
-<link rel="stylesheet" href="style.css?rev=2d60d4599af6fa2965b0aa6de41d4c9e4057ab8c">
+<link rel="stylesheet" href="style.css?rev=31b026fb40475ff704797154cece7259fb6c10e2">
 </head>
 <body class="ui-admin-body-001">
 <section id="login" class="login ui-admin-login-001">
@@ -49,10 +49,11 @@
   <p id="actionTarget" class="muted ui-admin-action-target-001"></p>
   <label id="valueLabel" hidden class="ui-admin-value-label-001">Термін<select id="actionValue" class="ui-admin-action-value-001"></select></label>
 
+  <div id="banFields" hidden class="restriction-fields"><label for="banReason">Причина блокування<select id="banReason"><option value="">Оберіть причину</option><option>Спам або шахрайство</option><option>Переслідування або образи</option><option>Неприпустимий контент</option><option>Підроблений профіль</option><option>Порушення правил VATRA</option><option>Інша причина</option></select></label><label for="banDescription">Опис порушення<textarea id="banDescription" rows="4" minlength="3" maxlength="800" placeholder="Пояснення, яке побачить користувач"></textarea></label></div>
   <p id="actionError" role="alert" class="error ui-admin-action-error-001"></p>
   <div class="dialog-actions ui-admin-dialog-actions-001"><button type="button" id="cancelAction" class="ui-admin-cancel-action-001">Скасувати</button><button class="primary ui-admin-confirm-action-001" id="confirmAction" type="submit">Підтвердити</button></div>
  </form>
 </dialog>
-<script defer src="script.js?rev=35d568b5b13389432c3553399294a010f17e2022"></script>
+<script defer src="script.js?rev=ff855f3de987892fc0f6035550aa743a5e4ba636"></script>
 </body>
 </html>

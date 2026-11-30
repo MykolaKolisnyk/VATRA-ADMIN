@@ -134,6 +134,25 @@ create or replace function public.verification_state() returns jsonb language sq
 create or replace function public.verification_submit(p_statement text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.verification_submit(p_statement); $$;
 revoke all on function admin_private.verification_state(),admin_private.verification_submit(text),public.verification_state(),public.verification_submit(text) from public,anon,authenticated;
 grant execute on function admin_private.verification_state(),admin_private.verification_submit(text),public.verification_state(),public.verification_submit(text) to authenticated;
+-- Restriction details are separate from the public account-state directory and from clearable audit history.
+create table if not exists admin_private.account_restrictions (
+ vatra_id bigint primary key references public.accounts(vatra_id) on delete cascade,
+ reason text not null check (char_length(reason) between 3 and 150),
+ description text not null check (char_length(description) between 3 and 800),
+ blocked_at timestamptz not null default now(),blocked_until timestamptz not null
+);
+alter table admin_private.account_restrictions enable row level security;
+revoke all on table admin_private.account_restrictions from public,anon,authenticated;
+create or replace function admin_private.my_restriction() returns jsonb
+language sql stable security definer set search_path='' as $$
+ select jsonb_build_object('reason',b.reason,'description',b.description,'blocked_at',b.blocked_at,'blocked_until',s.blocked_until)
+ from public.accounts a join public.account_states s using(vatra_id) join admin_private.account_restrictions b using(vatra_id)
+ where a.user_id=auth.uid() and s.state='blocked' and s.blocked_until>now() and b.blocked_until=s.blocked_until
+$$;
+create or replace function public.vatra_my_restriction() returns jsonb language sql stable security invoker set search_path='' as $$ select admin_private.my_restriction(); $$;
+revoke all on function admin_private.my_restriction(),public.vatra_my_restriction() from public,anon,authenticated;
+grant execute on function admin_private.my_restriction(),public.vatra_my_restriction() to authenticated;
+
 create or replace function admin_private.read_data(p_section text,p_search text,p_filter text,p_offset integer) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare r text; result jsonb; q text:=left(coalesce(p_search,''),200); f text:=coalesce(p_filter,''); o integer:=greatest(0,least(coalesce(p_offset,0),100000));
@@ -158,8 +177,8 @@ begin
   case when r='owner' then left(nullif(btrim(au.raw_user_meta_data->>'last_name'),''),120) end last_name,a.created_at,
   case when m.avatar_path ~ ('^'||a.vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end avatar_path,
   case when s.state='deleted' then 'deleted' when s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) then 'blocked' else 'active' end status,
-  s.blocked_until,(v.vatra_id is not null) verified,(st.user_id is not null) staff
-  from public.accounts a join auth.users au on au.id=a.user_id left join public.public_profiles p using(vatra_id) left join public.profile_media m using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.admin_staff st on st.user_id=a.user_id
+  s.blocked_until,s.changed_at blocked_at,br.reason block_reason,br.description block_description,(v.vatra_id is not null) verified,(st.user_id is not null) staff
+  from public.accounts a join auth.users au on au.id=a.user_id left join public.public_profiles p using(vatra_id) left join public.profile_media m using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.admin_staff st on st.user_id=a.user_id left join admin_private.account_restrictions br on br.vatra_id=a.vatra_id and br.blocked_until=s.blocked_until
   where (q='' or a.vatra_id::text=q or strpos(lower(coalesce(p.display_name,'')),lower(q))>0 or r='owner' and strpos(lower(concat_ws(' ',au.raw_user_meta_data->>'first_name',au.raw_user_meta_data->>'last_name')),lower(q))>0)
   and (f='' or f='verified' and v.vatra_id is not null or f='blocked' and s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) or f='active' and (s.state is null or s.state='blocked' and s.blocked_until<=now())) order by a.created_at desc,a.vatra_id desc limit 51 offset o) x;
  when 'verification' then
@@ -185,9 +204,10 @@ begin
   select c.source,c.id,c.target::text target,c.reporter::text reporter,c.category,c.reason,c.details,c.photo_path,c.listing_id,c.title,c.description,c.created_at,c.resolution,c.status,
    coalesce(nullif(btrim(concat_ws(' ',ur.raw_user_meta_data->>'first_name',ur.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) reporter_name,
    coalesce(nullif(btrim(concat_ws(' ',ut.raw_user_meta_data->>'first_name',ut.raw_user_meta_data->>'last_name')),''),nullif(btrim(pt.display_name),'')) target_name,
-   case when mt.avatar_path ~ ('^'||c.target::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mt.avatar_path end target_avatar_path
+   case when mt.avatar_path ~ ('^'||c.target::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mt.avatar_path end target_avatar_path,
+   case when mr.avatar_path ~ ('^'||c.reporter::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mr.avatar_path end reporter_avatar_path
   from combined c
-  left join public.accounts ar on ar.vatra_id=c.reporter left join auth.users ur on ur.id=ar.user_id left join public.public_profiles pr on pr.vatra_id=c.reporter
+  left join public.accounts ar on ar.vatra_id=c.reporter left join auth.users ur on ur.id=ar.user_id left join public.public_profiles pr on pr.vatra_id=c.reporter left join public.profile_media mr on mr.vatra_id=c.reporter
   left join public.accounts at on at.vatra_id=c.target left join auth.users ut on ut.id=at.user_id left join public.public_profiles pt on pt.vatra_id=c.target left join public.profile_media mt on mt.vatra_id=c.target
  )
  select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.source,x.id desc) into result from (
@@ -195,8 +215,24 @@ begin
   and (q='' or id=q or target=q or reporter=q or listing_id=q or strpos(lower(concat_ws(' ',reporter_name,target_name,reason,details,title)),lower(q))>0)
   order by created_at desc,source,id desc limit 51 offset o
  ) x;
- when 'posts' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,author_vatra_id::text target,left(body,2000) body,created_at,case when archived_at is null then 'visible' else 'archived' end status from public.feed_posts where visibility='public' and (q='' or id::text=q or author_vatra_id::text=q or strpos(lower(body),lower(q))>0) and (f='' or f='visible' and archived_at is null or f='archived' and archived_at is not null) order by created_at desc,id desc limit 51 offset o) x;
- when 'comments' then select jsonb_agg(to_jsonb(x)) into result from (select c.id::text,c.author_vatra_id::text target,left(c.body,2000) body,c.created_at,c.moderation_status status from public.post_comments c join public.feed_posts p on p.id=c.person_post_id where p.visibility='public' and p.archived_at is null and (f='' or c.moderation_status=f) and (q='' or c.id::text=q or c.author_vatra_id::text=q or strpos(lower(c.body),lower(q))>0) order by c.created_at desc,c.id desc limit 51 offset o) x;
+ when 'posts' then select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id desc) into result from (
+ select p.id::text,p.author_vatra_id::text target,
+ coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) author_name,
+ case when m.avatar_path ~ ('^'||p.author_vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end author_avatar_path,
+ left(p.body,20000) body,p.created_at,case when p.archived_at is null then 'visible' else 'archived' end status,
+ p.media_kind,p.media_path,p.media_items,p.is_clip,p.shared_post_id::text,p.poll
+ from public.feed_posts p left join public.accounts a on a.vatra_id=p.author_vatra_id left join auth.users u on u.id=a.user_id left join public.public_profiles pr on pr.vatra_id=p.author_vatra_id left join public.profile_media m on m.vatra_id=p.author_vatra_id
+ where p.visibility='public'  and (q='' or p.id::text=q or p.author_vatra_id::text=q or strpos(lower(concat_ws(' ',p.body,pr.display_name,u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),lower(q))>0)
+ and (f='' or f='visible' and p.archived_at is null or f='archived' and p.archived_at is not null) order by p.created_at desc,p.id desc limit 51 offset o) x;
+ when 'comments' then select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id desc) into result from (
+ select c.id::text,c.author_vatra_id::text target,
+ coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) author_name,
+ case when m.avatar_path ~ ('^'||c.author_vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end author_avatar_path,
+ left(c.body,20000) body,c.created_at,c.moderation_status status,
+ c.media_kind,c.media_path,c.person_post_id::text post_id
+ from public.post_comments c join public.feed_posts p on p.id=c.person_post_id left join public.accounts a on a.vatra_id=c.author_vatra_id left join auth.users u on u.id=a.user_id left join public.public_profiles pr on pr.vatra_id=c.author_vatra_id left join public.profile_media m on m.vatra_id=c.author_vatra_id
+ where p.visibility='public' and p.archived_at is null and (q='' or c.id::text=q or c.author_vatra_id::text=q or strpos(lower(concat_ws(' ',c.body,pr.display_name,u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),lower(q))>0)
+ and (f='' or c.moderation_status=f) order by c.created_at desc,c.id desc limit 51 offset o) x;
  when 'communities' then select jsonb_agg(to_jsonb(x)) into result from (select club_id::text id,name,category,left(description,300) description,created_at from public.communities where q='' or club_id::text=q or strpos(lower(name),lower(q))>0 order by created_at desc,club_id desc limit 51 offset o) x;
  when 'stories' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,author_vatra_id::text target,left(body,500) body,created_at,expires_at,case when expires_at>now() then 'active' else 'expired' end status from public.stories where visibility='public' and (q='' or id::text=q or author_vatra_id::text=q) and (f='' or f='active' and expires_at>now() or f='expired' and expires_at<=now()) order by created_at desc,id desc limit 51 offset o) x;
  when 'market' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,seller_vatra_id::text target,title,price::text,currency,moderation_status status,moderation_reason reason,created_at from public.marketplace_listings where (f='' or moderation_status=f) and (q='' or id::text=q or seller_vatra_id::text=q or strpos(lower(title),lower(q))>0) order by created_at desc,id desc limit 51 offset o) x;
@@ -208,10 +244,15 @@ begin
 end; $$;
 create or replace function admin_private.mutate(p_action text,p_target text,p_value text,p_reason text) returns jsonb
 language plpgsql security definer set search_path='' as $$
-declare r text; target_user uuid; vid bigint; uid uuid; old_data jsonb; new_data jsonb; n integer; until_at timestamptz; why text:=btrim(coalesce(p_reason,''));
+declare r text; target_user uuid; vid bigint; uid uuid; old_data jsonb; new_data jsonb; n integer; until_at timestamptz; ban_reason text; ban_description text; why text:=btrim(coalesce(p_reason,''));
 begin
  r:=admin_private.require_staff();
  if r='analyst' or length(why)>1000 then raise exception 'Action denied or invalid reason' using errcode='42501'; end if;
+ if p_action='ban' then
+  ban_reason:=btrim(split_part(why,E'\n',1));
+  ban_description:=btrim(substr(why,strpos(why,E'\n')+1));
+  if strpos(why,E'\n')=0 or char_length(ban_reason) not between 3 and 150 or char_length(ban_description) not between 3 and 800 then raise exception 'Вкажіть причину та опис блокування'; end if;
+ end if;
  if length(why)<3 then
   why:=case p_action
    when 'maintenance' then case p_value when 'true' then 'Технічний режим увімкнено' else 'Технічний режим вимкнено' end
@@ -246,6 +287,10 @@ begin
    -- Use finite date for Auth compatibility instead of PostgreSQL infinity.
    if until_at='infinity'::timestamptz then until_at:=now()+interval '100 years'; end if;
    update auth.users set banned_until=until_at,updated_at=now() where id=target_user and deleted_at is null;
+   if p_action='ban' then
+    insert into admin_private.account_restrictions(vatra_id,reason,description,blocked_at,blocked_until) values(vid,ban_reason,ban_description,now(),until_at)
+    on conflict(vatra_id) do update set reason=excluded.reason,description=excluded.description,blocked_at=excluded.blocked_at,blocked_until=excluded.blocked_until;
+   else delete from admin_private.account_restrictions where vatra_id=vid; end if;
    new_data:=jsonb_build_object('banned_until',until_at);
   elsif p_action in ('verify','unverify') then
    old_data:=jsonb_build_object('verified',exists(select 1 from public.verified_accounts where vatra_id=vid));
