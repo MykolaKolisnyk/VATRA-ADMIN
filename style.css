@@ -11,3 +11,5 @@
 
 /* Real profile photos; initials remain underneath as the fallback. */
 .user-avatar{position:relative;overflow:hidden;flex-basis:42px;height:42px}.ui-admin-user-avatar-photo-001{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:inherit;background:white}.ui-admin-actionDialog-001,.ui-admin-action-dialog-001{max-width:460px}.dialog-actions button{min-width:100px}.user-row{gap:12px}
+
+.ui-admin-audit-toolbar-001{display:flex;justify-content:flex-end;margin-bottom:12px}
