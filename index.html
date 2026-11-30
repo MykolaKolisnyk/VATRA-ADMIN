@@ -12,18 +12,10 @@
 </head>
 <body>
 <section id="login" class="login">
- <div class="login-brand-panel" aria-hidden="true">
-  <img class="brand-logo" src="logo/logo_dark.svg" alt="">
-  <div class="login-visual"><img src="logo/logo_symbol.svg" alt=""></div>
-  <div class="brand-intro"><h2>Центр керування платформою</h2><p>Користувачі, безпека, модерація та розвиток VATRA.</p></div>
-  <span class="brand-caption">VATRA ADMIN</span>
- </div>
  <div class="login-side">
   <div class="login-card">
    <img class="brand-logo" src="logo/logo.svg" alt="VATRA">
-   <p class="eyebrow">Адміністрування</p>
    <h1>Вхід до панелі</h1>
-   <p class="muted">Введіть адміністративний ключ для доступу до керування VATRA.</p>
 
    <form id="loginForm">
     <label for="accessKey">Ключ доступу</label>
@@ -32,9 +24,7 @@
    </form>
    <p id="loginError" role="alert" class="error"></p>
 
-   <p class="tiny muted">Доступ надається лише уповноваженим адміністраторам.</p>
   </div>
-  <footer>VATRA · Адміністративний простір</footer>
  </div>
 </section>
 <div id="shell" hidden>
@@ -48,7 +38,7 @@
   </div>
  </aside>
  <main>
-  <header><div class="page-heading"><button id="menu" type="button" aria-label="Відкрити меню" aria-controls="sidebar" aria-expanded="false"></button><div><span class="breadcrumb">VATRA / Адміністрування</span><h1 id="title">Огляд</h1></div></div><div class="header-right"><span id="mode"></span><button id="refresh" type="button">Оновити</button></div></header>
+  <header><div class="page-heading"><button id="menu" type="button" aria-label="Відкрити меню" aria-controls="sidebar" aria-expanded="false"></button><div><h1 id="title">Огляд</h1></div></div><div class="header-right"><span id="mode"></span><button id="refresh" type="button">Оновити</button></div></header>
   <div id="notice" role="status"></div>
   <section id="content" aria-live="polite"></section>
  </main>
@@ -63,6 +53,6 @@
   <div class="dialog-actions"><button type="button" id="cancelAction">Скасувати</button><button class="primary" id="confirmAction" type="submit">Підтвердити</button></div>
  </form>
 </dialog>
-<script defer src="script.js?rev=ad55f137243ba6500404f6227f4ad2634a6a523e"></script>
+<script defer src="script.js?rev=9ade2e3868ee98c2fcd240722a146eadb4f15c17"></script>
 </body>
 </html>
