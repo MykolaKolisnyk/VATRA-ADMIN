@@ -86,6 +86,54 @@ begin
 end; $$;
 create or replace function public.admin_unlock(p_key text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.unlock(p_key); $$;
 create or replace function public.admin_lock() returns boolean language sql security invoker set search_path='' as $$ select admin_private.lock_panel(); $$;
+create table if not exists public.verification_requests (
+ vatra_id bigint primary key references public.accounts(vatra_id) on delete cascade,
+ request_id uuid not null default gen_random_uuid() unique,
+ status text not null default 'pending' check(status in ('pending','approved','rejected')),
+ statement text not null check(char_length(statement) between 10 and 1500),
+ submitted_at timestamptz not null default now(), decided_at timestamptz,
+ check((status='pending')=(decided_at is null))
+);
+alter table public.verification_requests enable row level security;
+revoke all on public.verification_requests from public,anon,authenticated;
+create or replace function admin_private.verification_state() returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare a public.accounts%rowtype; req public.verification_requests%rowtype; checks jsonb; verified boolean;
+begin
+ select * into a from public.accounts where user_id=auth.uid();
+ if auth.uid() is null or not found or exists(select 1 from admin_private.admin_staff where user_id=auth.uid()) then raise exception 'Member required' using errcode='42501'; end if;
+ select * into req from public.verification_requests where vatra_id=a.vatra_id;
+ select exists(select 1 from public.verified_accounts where vatra_id=a.vatra_id) into verified;
+ checks:=jsonb_build_object(
+ 'age',a.created_at<=now()-interval '7 days',
+ 'photo',exists(select 1 from public.profile_media m join storage.objects o on o.bucket_id='avatars' and o.name=m.avatar_path where m.vatra_id=a.vatra_id and m.avatar_path ~ ('^'||a.vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$')),
+ 'public',coalesce((select profile_visibility='public' from public.profile_preferences where vatra_id=a.vatra_id),true),
+ 'post',exists(select 1 from public.feed_posts where author_id=a.user_id and author_vatra_id=a.vatra_id and visibility='public' and archived_at is null and shared_post_id is null and created_at>=now()-interval '90 days' and not is_clip),
+ 'email',exists(select 1 from auth.users where id=a.user_id and email_confirmed_at is not null and deleted_at is null and (banned_until is null or banned_until<=now())),
+ 'active',not exists(select 1 from public.account_states where vatra_id=a.vatra_id and (state='deleted' or state='blocked' and (blocked_until is null or blocked_until>now())))
+ );
+ return jsonb_build_object('checks',checks,'eligible',not exists(select 1 from jsonb_each(checks) where value<>'true'::jsonb),'status',case when verified then 'verified' when req.status='approved' then 'revoked' else coalesce(req.status,'none') end,'submitted_at',req.submitted_at,'decided_at',req.decided_at,'retry_at',case when req.status='rejected' then req.decided_at+interval '7 days' end);
+end; $$;
+create or replace function admin_private.verification_submit(p_statement text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare a public.accounts%rowtype; st jsonb; msg text:=btrim(coalesce(p_statement,''));
+begin
+ if auth.uid() is null then raise exception 'Member required' using errcode='42501'; end if;
+ select * into a from public.accounts where user_id=auth.uid() for update;
+ if not found then raise exception 'Member required' using errcode='42501'; end if;
+ st:=admin_private.verification_state();
+ if st->>'status' in ('verified','pending') then return st; end if;
+ if not (st->>'eligible')::boolean then raise exception 'Verification requirements not met' using errcode='42501'; end if;
+ if st->>'status'='rejected' and (st->>'retry_at')::timestamptz>now() then raise exception 'Please wait before applying again'; end if;
+ if char_length(msg)<10 or char_length(msg)>1500 then raise exception 'Invalid application text'; end if;
+ insert into public.verification_requests(vatra_id,statement) values(a.vatra_id,msg)
+ on conflict(vatra_id) do update set request_id=gen_random_uuid(),statement=excluded.statement,status='pending',submitted_at=now(),decided_at=null;
+ return admin_private.verification_state();
+end; $$;
+create or replace function public.verification_state() returns jsonb language sql security invoker set search_path='' as $$ select admin_private.verification_state(); $$;
+create or replace function public.verification_submit(p_statement text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.verification_submit(p_statement); $$;
+revoke all on function admin_private.verification_state(),admin_private.verification_submit(text),public.verification_state(),public.verification_submit(text) from public,anon,authenticated;
+grant execute on function admin_private.verification_state(),admin_private.verification_submit(text),public.verification_state(),public.verification_submit(text) to authenticated;
 create or replace function admin_private.read_data(p_section text,p_search text,p_filter text,p_offset integer) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare r text; result jsonb; q text:=left(coalesce(p_search,''),200); f text:=coalesce(p_filter,''); o integer:=greatest(0,least(coalesce(p_offset,0),100000));
@@ -95,7 +143,7 @@ begin
  if p_section='dashboard' then
   return jsonb_build_object('users',(select count(*) from public.accounts),'new_users',(select count(*) from public.accounts where created_at>=now()-interval '7 days'),
    'blocked',(select count(*) from public.account_states where state='blocked' and (blocked_until is null or blocked_until>now())),
-   'verified',(select count(*) from public.verified_accounts),'reports',(select count(*) from public.profile_reports where resolved_at is null),
+   'verified',(select count(*) from public.verified_accounts),'verification_pending',(select count(*) from public.verification_requests where status='pending'),'reports',(select count(*) from public.profile_reports where resolved_at is null),
    'market_pending',(select count(*) from public.marketplace_listings where moderation_status='pending'),
    'posts',(select count(*) from public.feed_posts where archived_at is null),'communities',(select count(*) from public.communities),
    'stories',(select count(*) from public.stories where expires_at>now()),'albums',(select count(*) from public.photo_albums),
@@ -114,6 +162,15 @@ begin
   from public.accounts a join auth.users au on au.id=a.user_id left join public.public_profiles p using(vatra_id) left join public.profile_media m using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.admin_staff st on st.user_id=a.user_id
   where (q='' or a.vatra_id::text=q or strpos(lower(coalesce(p.display_name,'')),lower(q))>0 or r='owner' and strpos(lower(concat_ws(' ',au.raw_user_meta_data->>'first_name',au.raw_user_meta_data->>'last_name')),lower(q))>0)
   and (f='' or f='verified' and v.vatra_id is not null or f='blocked' and s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) or f='active' and (s.state is null or s.state='blocked' and s.blocked_until<=now())) order by a.created_at desc,a.vatra_id desc limit 51 offset o) x;
+ when 'verification' then
+ if r<>'owner' then raise exception 'Owner only' using errcode='42501'; end if;
+ select jsonb_agg(to_jsonb(x)) into result from (
+ select a.vatra_id::text id,v.request_id::text request_id,coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),p.display_name,'Без імені') name,
+ case when m.avatar_path ~ ('^'||a.vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end avatar_path,
+ v.statement,v.status,v.submitted_at,v.decided_at
+ from public.verification_requests v join public.accounts a using(vatra_id) join auth.users u on u.id=a.user_id left join public.public_profiles p using(vatra_id) left join public.profile_media m using(vatra_id)
+ where (f='' or v.status=f) and (q='' or a.vatra_id::text=q or strpos(lower(coalesce(p.display_name,'')||' '||coalesce(u.raw_user_meta_data->>'first_name','')||' '||coalesce(u.raw_user_meta_data->>'last_name','')),lower(q))>0)
+ order by v.submitted_at desc,a.vatra_id desc limit 51 offset o) x;
  when 'reports' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,target_vatra_id::text target,category,reason,details,photo_path,created_at,resolution,resolved_at,case when resolved_at is null then 'open' else 'resolved' end status from public.profile_reports where (f='' or f='open' and resolved_at is null or f='resolved' and resolved_at is not null) and (q='' or id::text=q or target_vatra_id::text=q or strpos(lower(reason),lower(q))>0) order by created_at desc,id desc limit 51 offset o) x;
  when 'posts' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,author_vatra_id::text target,left(body,2000) body,created_at,case when archived_at is null then 'visible' else 'archived' end status from public.feed_posts where visibility='public' and (q='' or id::text=q or author_vatra_id::text=q or strpos(lower(body),lower(q))>0) and (f='' or f='visible' and archived_at is null or f='archived' and archived_at is not null) order by created_at desc,id desc limit 51 offset o) x;
  when 'comments' then select jsonb_agg(to_jsonb(x)) into result from (select c.id::text,c.author_vatra_id::text target,left(c.body,2000) body,c.created_at,c.moderation_status status from public.post_comments c join public.feed_posts p on p.id=c.person_post_id where p.visibility='public' and p.archived_at is null and (f='' or c.moderation_status=f) and (q='' or c.id::text=q or c.author_vatra_id::text=q or strpos(lower(c.body),lower(q))>0) order by c.created_at desc,c.id desc limit 51 offset o) x;
@@ -170,11 +227,23 @@ begin
   elsif p_action in ('verify','unverify') then
    old_data:=jsonb_build_object('verified',exists(select 1 from public.verified_accounts where vatra_id=vid));
    if p_action='verify' then insert into public.verified_accounts(vatra_id) values(vid) on conflict do nothing; else delete from public.verified_accounts where vatra_id=vid; end if;
+   if p_action='verify' then update public.verification_requests set status='approved',decided_at=now() where vatra_id=vid and status='pending'; end if;
    new_data:=jsonb_build_object('verified',p_action='verify');
   else
    if r<>'owner' or p_value not in ('moderator','analyst') then raise exception 'Owner only / invalid role'; end if;
    insert into admin_private.admin_staff(user_id,role) values(target_user,p_value); new_data:=jsonb_build_object('role',p_value);
   end if;
+ elsif p_action in ('verification_approve','verification_reject') then
+  if r<>'owner' or p_target !~ '^[1-9][0-9]{0,18}$' then raise exception 'Owner only / invalid target' using errcode='42501'; end if;
+  vid:=p_target::bigint;
+  select a.user_id into target_user from public.accounts a where a.vatra_id=vid for update;
+  if not found or exists(select 1 from admin_private.admin_staff where user_id=target_user) then raise exception 'Invalid member'; end if;
+  if p_action='verification_approve' and (exists(select 1 from public.account_states where vatra_id=vid and (state='deleted' or state='blocked' and (blocked_until is null or blocked_until>now()))) or not exists(select 1 from auth.users where id=target_user and deleted_at is null and email_confirmed_at is not null and (banned_until is null or banned_until<=now()))) then raise exception 'Member unavailable'; end if;
+  update public.verification_requests set status=case when p_action='verification_approve' then 'approved' else 'rejected' end,decided_at=now()
+  where vatra_id=vid and request_id::text=p_value and status='pending' returning jsonb_build_object('status',status) into new_data;
+  if not found then raise exception 'Application already reviewed or changed'; end if;
+  if p_action='verification_approve' then insert into public.verified_accounts(vatra_id) values(vid) on conflict do nothing; end if;
+  why:=case when p_action='verification_approve' then 'Заявку схвалено' else 'Заявку відхилено' end;
  elsif p_action='staff_remove' then
   if r<>'owner' then raise exception 'Owner only'; end if; uid:=p_target::uuid;
   delete from admin_private.admin_staff where user_id=uid and role<>'owner' and user_id<>auth.uid() returning jsonb_build_object('role',role) into old_data;
