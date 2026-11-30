@@ -108,9 +108,10 @@ begin
  when 'users' then select jsonb_agg(to_jsonb(x)) into result from (select a.vatra_id::text id,coalesce(nullif(btrim(p.display_name),''),nullif(btrim(concat_ws(' ',au.raw_user_meta_data->>'first_name',au.raw_user_meta_data->>'last_name')),''),'Без імені') name,
   case when r='owner' then left(nullif(btrim(au.raw_user_meta_data->>'first_name'),''),120) end first_name,
   case when r='owner' then left(nullif(btrim(au.raw_user_meta_data->>'last_name'),''),120) end last_name,a.created_at,
+  case when m.avatar_path ~ ('^'||a.vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end avatar_path,
   case when s.state='deleted' then 'deleted' when s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) then 'blocked' else 'active' end status,
   s.blocked_until,(v.vatra_id is not null) verified,(st.user_id is not null) staff
-  from public.accounts a join auth.users au on au.id=a.user_id left join public.public_profiles p using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.admin_staff st on st.user_id=a.user_id
+  from public.accounts a join auth.users au on au.id=a.user_id left join public.public_profiles p using(vatra_id) left join public.profile_media m using(vatra_id) left join public.account_states s using(vatra_id) left join public.verified_accounts v using(vatra_id) left join admin_private.admin_staff st on st.user_id=a.user_id
   where (q='' or a.vatra_id::text=q or strpos(lower(coalesce(p.display_name,'')),lower(q))>0 or r='owner' and strpos(lower(concat_ws(' ',au.raw_user_meta_data->>'first_name',au.raw_user_meta_data->>'last_name')),lower(q))>0)
   and (f='' or f='verified' and v.vatra_id is not null or f='blocked' and s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) or f='active' and (s.state is null or s.state='blocked' and s.blocked_until<=now())) order by a.created_at desc,a.vatra_id desc limit 51 offset o) x;
  when 'reports' then select jsonb_agg(to_jsonb(x)) into result from (select id::text,target_vatra_id::text target,category,reason,details,photo_path,created_at,resolution,resolved_at,case when resolved_at is null then 'open' else 'resolved' end status from public.profile_reports where (f='' or f='open' and resolved_at is null or f='resolved' and resolved_at is not null) and (q='' or id::text=q or target_vatra_id::text=q or strpos(lower(reason),lower(q))>0) order by created_at desc,id desc limit 51 offset o) x;
@@ -130,7 +131,22 @@ language plpgsql security definer set search_path='' as $$
 declare r text; target_user uuid; vid bigint; uid uuid; old_data jsonb; new_data jsonb; n integer; until_at timestamptz; why text:=btrim(coalesce(p_reason,''));
 begin
  r:=admin_private.require_staff();
- if r='analyst' or length(why)<3 or length(why)>1000 then raise exception 'Action denied or invalid reason' using errcode='42501'; end if;
+ if r='analyst' or length(why)>1000 then raise exception 'Action denied or invalid reason' using errcode='42501'; end if;
+ if length(why)<3 then
+  why:=case p_action
+   when 'maintenance' then case p_value when 'true' then 'Технічний режим увімкнено' else 'Технічний режим вимкнено' end
+   when 'ban' then 'Блокування адміністратором'
+   when 'unban' then 'Розблокування адміністратором'
+   when 'verify' then 'Верифікацію надано'
+   when 'unverify' then 'Верифікацію відкликано'
+   when 'report_resolve' then case p_value when 'accepted' then 'Скаргу прийнято адміністратором' else 'Скаргу відхилено адміністратором' end
+   when 'post_archive' then 'Допис архівовано'
+   when 'post_restore' then 'Допис відновлено'
+   when 'comment_moderate' then 'Рішення адміністратора щодо коментаря'
+   when 'market_moderate' then 'Рішення адміністратора щодо оголошення'
+   when 'case_resolve' then 'Звернення розглянуто адміністратором'
+   else 'Адміністративна дія' end;
+ end if;
  if p_action in ('ban','unban','verify','unverify','staff_set') then
   if p_target !~ '^[1-9][0-9]{0,18}$' then raise exception 'Invalid VATRA ID'; end if;
   vid:=p_target::bigint;
