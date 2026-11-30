@@ -35,7 +35,7 @@ async function request(path,body){
  }
  return data;
 }
-const rpc=(name,args={})=>request('/rest/v1/rpc/vatra_admin_'+name,args);
+const rpc=(name,args={})=>request('/rest/v1/rpc/admin_'+name,args);
 function reset(){
  epoch++;role='';token='';boundSession=null;clearTimeout(sessionTimer);
  $('login').hidden=false;$('shell').hidden=true;$('content').replaceChildren();$('nav').replaceChildren();
