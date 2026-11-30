@@ -82,12 +82,14 @@ function reset(){
  if($('actionDialog').open)$('actionDialog').close();action=null;notice()
 }
 async function revokeAdmin(){
- if(!token)return;
- try{await rpc('lock')}catch{}
- try{await request('/auth/v1/logout?scope=local',{})}catch{}
+ if(!token)return true;
+ let locked=false,signedOut=false;
+ try{locked=await rpc('lock')===true}catch{}
+ try{await request('/auth/v1/logout?scope=local',{});signedOut=true}catch{}
+ return locked||signedOut;
 }
 $('loginForm').onsubmit=async e=>{
- e.preventDefault();const b=e.submitter;if(b.disabled)return;b.disabled=true;$('loginError').textContent='';
+ e.preventDefault();const b=e.submitter;if(b.disabled)return;b.disabled=true;b.textContent='Перевірка ключа…';$('loginError').textContent='';
  try{
   publicKey();const key=$('accessKey').value;$('accessKey').value='';
   const captcha=await captchaToken();
@@ -100,10 +102,10 @@ $('loginForm').onsubmit=async e=>{
   if(!['owner','moderator','analyst'].includes(confirmed?.role))throw Error('Доступ заборонено.');
   start(confirmed.role);
   const ttl=Math.min(1800,Number(result.expires_in)||1800,Number(session.expires_in)||1800);
-  sessionTimer=setTimeout(()=>{reset();$('loginError').textContent='Введіть ключ доступу повторно.'},Math.max(1,ttl-5)*1000)
- }catch(err){await revokeAdmin();reset();$('loginError').textContent=err.message}finally{b.disabled=false;$('accessKey').value=''}
+  sessionTimer=setTimeout(()=>{reset();$('loginError').textContent='Термін доступу завершився. Введіть ключ повторно.'},Math.max(1,ttl-5)*1000)
+ }catch(err){await revokeAdmin();reset();$('loginError').textContent=err.message}finally{b.disabled=false;b.textContent='Відкрити панель';$('accessKey').value=''}
 };
-async function logout(){await revokeAdmin();reset()}
+async function logout(){const b=$('logout');if(b.disabled)return;b.disabled=true;try{const ok=await revokeAdmin();reset();if(!ok)$('loginError').textContent='Панель закрито. Сервер не підтвердив відкликання доступу; він завершиться автоматично.'}finally{b.disabled=false}}
 $('logout').onclick=logout;
 function start(r){role=r;$('login').hidden=true;$('shell').hidden=false;$('role').textContent=labels[role]+' · захищений доступ';$('mode').textContent='РЕАЛЬНІ ДАНІ';$('mode').className='';const nav=$('nav');nav.replaceChildren();for(const [group,keys] of navGroups){const allowed=keys.filter(k=>!(role==='analyst'&&k!=='dashboard'||role!=='owner'&&['staff','settings'].includes(k)));if(!allowed.length)continue;nav.append(el('div','nav-group',group));for(const k of allowed){const [label,i]=sections[k],b=btn('',()=>go(k));b.dataset.view=k;b.append(icon(i),el('span','nav-text',label));nav.append(b)}}go('dashboard')}
 function go(k,q='',f=''){if(!sections[k]||!role||role==='analyst'&&k!=='dashboard')return;view=k;search=q;filter=f;offset=0;$('sidebar').classList.remove('open');$('title').textContent=sections[k][0];for(const b of $('nav').querySelectorAll('button[data-view]')){const active=b.dataset.view===k;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}closeMenu();load()}
