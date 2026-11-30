@@ -11,9 +11,9 @@ begin
  if not exists(select 1 from auth.users u join public.accounts a on a.user_id=u.id where u.id=uid and u.email_confirmed_at is not null and u.deleted_at is null and (u.banned_until is null or u.banned_until<=now())) then
   raise exception 'Verified active VATRA account required';
  end if;
- insert into vatra_admin_private.staff(user_id,role) values(uid,'owner') on conflict(user_id) do update set role='owner';
- insert into vatra_admin_private.access_keys(user_id,key_hash) values(uid,extensions.crypt(new_key,extensions.gen_salt('bf',12)))
+ insert into admin_private.staff(user_id,role) values(uid,'owner') on conflict(user_id) do update set role='owner';
+ insert into admin_private.access_keys(user_id,key_hash) values(uid,extensions.crypt(new_key,extensions.gen_salt('bf',12)))
  on conflict(user_id) do update set key_hash=excluded.key_hash,failures=0,locked_until=null;
- delete from vatra_admin_private.unlocks where user_id=uid;
+ delete from admin_private.unlocks where user_id=uid;
 end $$;
 commit;
