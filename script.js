@@ -4,9 +4,9 @@ const config = Object.freeze({url:'https://cxrcycxrlkufozomsxcs.supabase.co',key
 const $=id=>document.getElementById(id), el=(tag,cls,text)=>{const a=document.createElement(tag);a.className=[cls||'',...String(cls||'').split(/\s+/).filter(x=>/^[a-z][a-z0-9-]*$/.test(x)&&!x.startsWith('ui-admin-')).map(x=>'ui-admin-'+x+'-001'),'ui-admin-'+tag+'-001'].filter(Boolean).join(' ');if(text!==undefined)a.textContent=String(text);return a}, btn=(label,fn,cls)=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b};
 const labels={active:'Активний',blocked:'Заблокований',deleted:'Видалений',open:'Відкрита',resolved:'Розглянута',dismissed:'Відхилена',visible:'Видимий',archived:'Архівний',hidden:'Прихований',possible_spam:'Можливий спам',pending:'Очікує',approved:'Схвалено',rejected:'Відхилено',expired:'Завершена',owner:'Власник',moderator:'Модератор',analyst:'Аналітик',report:'Скарга',appeal:'Апеляція'};
 const sections={dashboard:['Огляд','dashboard'],users:['Користувачі','users'],verification:['Верифікація','shield'],reports:['Скарги','flag'],posts:['Контент','file'],comments:['Коментарі','message'],market:['Маркетплейс','bag'],cases:['Звернення','inbox'],audit:['Журнал дій','list'],settings:['Технічний режим','settings']};
-const tabs={reports:[['reports','Профілі та фото'],['cases','Маркетплейс']],posts:[['posts','Дописи'],['comments','Коментарі']]};
+const tabs={posts:[['posts','Дописи'],['comments','Коментарі']]};
 const parentView=k=>k==='cases'?'reports':k==='comments'?'posts':k;
-const defaultFilter=k=>['reports','cases'].includes(k)?'open':['market','verification'].includes(k)?'pending':'';
+const defaultFilter=k=>['market','verification'].includes(k)?'pending':'';
 const navGroups=[['',['dashboard','users','verification','reports','posts','market','audit','settings']]];
 const iconPaths={
  dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
@@ -111,7 +111,7 @@ $('loginForm').onsubmit=async e=>{
 async function logout(){const b=$('logout');if(b.disabled)return;b.disabled=true;try{const ok=await revokeAdmin();reset();if(!ok)$('loginError').textContent='Панель закрито. Сервер не підтвердив відкликання доступу; він завершиться автоматично.'}finally{b.disabled=false}}
 $('logout').onclick=logout;
 function start(r){role=r;$('login').hidden=true;$('shell').hidden=false;const nav=$('nav');nav.replaceChildren();for(const [,keys] of navGroups){for(const k of keys){const [label,i]=sections[k],b=btn('',()=>go(k));b.dataset.view=k;b.append(icon(i),el('span','nav-text',label));nav.append(b)}}go('dashboard')}
-function go(k,q='',f=defaultFilter(k)){if(!sections[k]||role!=='owner')return;view=k;search=q;filter=f;offset=0;$('sidebar').classList.remove('open');$('title').textContent=sections[parentView(k)][0];for(const b of $('nav').querySelectorAll('button[data-view]')){const active=b.dataset.view===parentView(k);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}closeMenu();load()}
+function go(k,q='',f=defaultFilter(k)){if(!sections[k]||role!=='owner')return;view=k==='cases'?'reports':k;search=q;filter=f;offset=0;$('sidebar').classList.remove('open');$('title').textContent=sections[parentView(k)][0];for(const b of $('nav').querySelectorAll('button[data-view]')){const active=b.dataset.view===parentView(k);b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}closeMenu();load()}
 function closeMenu(){$('sidebar').classList.remove('open');$('menu').setAttribute('aria-expanded','false');$('navBackdrop').hidden=true}
 $('menu').onclick=()=>{if($('sidebar').classList.contains('open'))closeMenu();else{$('sidebar').classList.add('open');$('navBackdrop').hidden=false;$('menu').setAttribute('aria-expanded','true')}};
 $('navBackdrop').onclick=closeMenu;document.addEventListener('keydown',e=>{if(e.key==='Escape')closeMenu()});
@@ -119,7 +119,7 @@ $('refresh').onclick=()=>load();
 $('toggleKey').onclick=()=>{const field=$('accessKey'),visible=field.type==='password';field.type=visible?'text':'password';$('toggleKey').replaceChildren(icon(visible?'eyeoff':'eye'));$('toggleKey').setAttribute('aria-label',visible?'Приховати ключ':'Показати ключ');$('toggleKey').setAttribute('aria-pressed',String(visible))};
 for(const [id,i] of [['menu','menu'],['refresh','refresh'],['logout','lock'],['toggleKey','eye']])$(id).prepend(icon(i));
 async function data(section,query='',f='',o=0){return rpc('read',{p_section:section,p_search:query,p_filter:f,p_offset:o})}
-async function load(){const tick=++epoch,section=view;notice('Завантаження…');$('content').replaceChildren();try{const d=await data(section==='settings'?'dashboard':section,search,filter,offset);if(tick!==epoch)return;notice();if(section==='dashboard')renderDashboard(d);else if(section==='settings')renderSettings(d);else renderTable(d)}catch(err){if(tick!==epoch)return;notice('Не вдалося завантажити дані: '+err.message,true);$('content').append(btn('Повторити',load))}}
+async function load(){const tick=++epoch,section=view;notice('Завантаження…');$('content').replaceChildren();try{const d=await data(section==='settings'?'dashboard':section,search,filter,offset);if(tick!==epoch)return;notice();if(section==='dashboard')renderDashboard(d);else if(section==='settings')renderSettings(d);else if(section==='reports')renderReports(d);else renderTable(d)}catch(err){if(tick!==epoch)return;notice('Не вдалося завантажити дані: '+err.message,true);$('content').append(btn('Повторити',load))}}
 function maintenanceControl(d){
  const p=el('div','maintenance-strip'),left=el('div','maintenance-state'),dot=el('span','status-dot '+(d.maintenance?'warning':'online'));
  left.append(dot,el('strong','ui-admin-strong-part-001',d.maintenance?'Технічні роботи':'Сайт працює'));
@@ -133,8 +133,8 @@ function renderDashboard(d){
   const a=section?btn('',()=>go(section,'',f),'metric metric-link'):el('div','metric'),head=el('div','metric-head');head.append(icon(i),el('span','label',label));a.append(head,el('div','value',d[key]==null?'—':fmt(d[key])));k.append(a);
  }
  content.append(k);
- const bottom=el('div','dashboard-bottom'),q=el('div','panel');q.append(el('h2','','Потребує уваги'));
- for(const [key,label,section,f] of [['verification_pending','Заявки на верифікацію','verification','pending'],['reports','Скарги на профілі та фото','reports','open'],['market_pending','Оголошення на перевірку','market','pending'],['market_cases','Скарги й апеляції маркетплейсу','cases','open']]){
+ d.all_reports=d.reports==null||d.market_cases==null?null:Number(d.reports)+Number(d.market_cases);const bottom=el('div','dashboard-bottom'),q=el('div','panel');q.append(el('h2','','Потребує уваги'));
+ for(const [key,label,section,f] of [['verification_pending','Заявки на верифікацію','verification','pending'],['all_reports','Скарги та звернення','reports',''],['market_pending','Оголошення на перевірку','market','pending']]){
   const a=btn('',()=>go(section,'',f),'queue-link');a.append(el('span','ui-admin-span-part-002',label),el('strong','queue-count'+(Number(d[key])>0?' has-items':''),d[key]==null?'—':fmt(d[key])),icon('arrow'));q.append(a);
  }
  const graph=el('div','panel');graph.append(el('h2','','Реєстрації за 14 днів'));const chart=el('div','chart'),max=Math.max(1,...(d.growth||[]).map(x=>Number(x.count)||0));
@@ -185,6 +185,45 @@ function renderTable(d){
  }
  table.append(head,body);tbl.append(table);content.append(tbl);
  const pager=el('div','pager');pager.append(el('span','muted',`Показано ${offset+1}–${offset+Math.min(50,rows.length)}`));if(offset||rows.length>50){const controls=el('div','ui-admin-div-part-019'),prev=btn('Назад',()=>{offset=Math.max(0,offset-50);load()}),next=btn('Далі',()=>{offset+=50;load()});prev.disabled=offset===0;next.disabled=rows.length<=50;controls.append(prev,next);pager.append(controls)}content.append(pager)
+}
+function reportPerson(id,name){
+ const person=el('div','report-person'),link=profileLink(id),display=name||((id!=null)?'Користувач ID '+id:'Користувач недоступний');
+ if(link){link.textContent=display;person.append(link)}else person.append(el('strong','report-person-name',display));
+ if(id!=null)person.append(el('small','muted','ID '+id));
+ return person;
+}
+function reportPhoto(id,path,alt){
+ const url=avatarUrl(id,path);if(!url)return el('p','muted','Фотографія недоступна.');
+ const wrap=el('div','report-photo'),img=el('img','report-image');img.alt=alt;img.loading='lazy';img.decoding='async';img.referrerPolicy='no-referrer';img.addEventListener('error',()=>wrap.replaceChildren(el('p','muted','Фотографія недоступна або видалена.')),{once:true});img.src=url;
+ const link=el('a','report-image-link','Відкрити фотографію ↗');link.href=url;link.target='_blank';link.rel='noopener noreferrer';wrap.append(img,link);return wrap;
+}
+function renderReports(d){
+ const content=$('content'),toolbar=el('form','toolbar'),input=el('input','report-search');input.type='search';input.placeholder='Ім’я, VATRA ID або причина скарги';input.setAttribute('aria-label','Пошук скарг');input.value=search;
+ const submit=el('button','primary','Знайти');submit.type='submit';toolbar.append(input,submit);
+ if(search)toolbar.append(btn('Скинути',()=>{search='';filter='';offset=0;load()}));
+ toolbar.onsubmit=e=>{e.preventDefault();search=input.value.trim();filter='';offset=0;load()};content.append(toolbar);
+ const rows=Array.isArray(d)?d:[],stream=el('div','report-stream');
+ if(!rows.length)stream.append(el('div','empty','Скарг не знайдено.'));
+ for(const r of rows.slice(0,50)){
+  const market=r.source==='marketplace',source=market?'cases':'reports',photo=!market&&(r.category==='specific_photo'||Boolean(r.photo_path)),post=!market&&r.category==='specific_post';
+  const type=market?(r.category==='appeal'?'Апеляція щодо оголошення':'Скарга на оголошення'):photo?'Скарга на фотографію профілю':post?'Скарга на допис':'Скарга на профіль';
+  const card=el('article','report-card'),head=el('div','report-card-head'),heading=el('div','report-heading');
+  heading.append(el('h2','report-title',type),formatValue('created_at',r.created_at));head.append(heading,pill(r.status));card.append(head);
+  const people=el('div','report-people'),reporter=el('div','report-party'),target=el('div','report-party');reporter.append(el('span','report-label','Хто подав'),reportPerson(r.reporter,r.reporter_name));target.append(el('span','report-label',market?'Продавець':'На чий профіль'),reportPerson(r.target,r.target_name));people.append(reporter,target);card.append(people);
+  const evidence=el('div','report-evidence');evidence.append(el('h3','report-label','Матеріал скарги'));
+  if(photo)evidence.append(reportPhoto(r.target,r.photo_path,'Фотографія, на яку подано скаргу'));
+  else if(market){evidence.append(el('strong','report-material-title',r.title||'Оголошення недоступне'));if(r.description)evidence.append(el('p','report-copy',r.description));if(r.listing_id)evidence.append(el('small','muted','ID оголошення: '+r.listing_id))}
+  else if(post)evidence.append(el('p','muted','Запис не містить ідентифікатора конкретного допису. Не показуємо інший допис замість оригіналу.'));
+  else{const profile=el('div','report-profile');profile.append(userCell({id:r.target,name:r.target_name,avatar_path:r.target_avatar_path}));evidence.append(profile)}
+  card.append(evidence);
+  const reason=el('div','report-reason');reason.append(el('h3','report-label','Причина скарги'),el('p','report-copy',r.reason||'Причину не вказано'));if(r.details){reason.append(el('h3','report-label','Додатковий опис'),el('p','report-copy',r.details))}card.append(reason);
+  if(r.resolution){const resolution=el('div','report-resolution');resolution.append(el('h3','report-label','Рішення адміністрації'),el('p','report-copy',String(r.resolution).replace(/^accepted:\s*/,'').replace(/^dismissed:\s*/,'')));card.append(resolution)}
+  const foot=el('div','report-actions');if(r.status==='open'){const label=type+' · '+(r.target_name||r.target||r.id);foot.append(btn(market?'Вирішити':'Прийняти',()=>openAction(market?'Вирішити звернення':'Прийняти скаргу',market?'case_resolve':'report_resolve',r.id,market?'resolved':'accepted',null,label),'primary'),btn('Відхилити',()=>openAction('Відхилити',market?'case_resolve':'report_resolve',r.id,'dismissed',null,label),'danger'))}
+  if(/^[1-9][0-9]{0,18}$/.test(String(r.target)))foot.append(btn('До користувача',()=>go('users',String(r.target))));
+  if(foot.childElementCount)card.append(foot);stream.append(card)
+ }
+ content.append(stream);
+ if(offset||rows.length>50){const pager=el('div','pager'),controls=el('div','report-page-controls'),prev=btn('Назад',()=>{offset=Math.max(0,offset-50);load()}),next=btn('Далі',()=>{offset+=50;load()});prev.disabled=offset===0;next.disabled=rows.length<=50;controls.append(prev,next);pager.append(el('span','muted',rows.length?'Показано '+(offset+1)+'–'+(offset+Math.min(50,rows.length)):'Немає записів на цій сторінці'),controls);content.append(pager)}
 }
 function renderSettings(d){$('content').append(maintenanceControl(d))}
 function openAction(label,act,id,value,opts,name){if(!role||writing)return;action={act,id,value};$('actionTitle').textContent=label;$('actionTarget').textContent=act==='maintenance'?(value==='true'?'VATRA тимчасово стане недоступною для користувачів.':'VATRA знову стане доступною для користувачів.'):name;$('actionError').textContent='';$('valueLabel').hidden=!opts;$('actionValue').replaceChildren();if(opts)for(const [v,l] of opts){const o=el('option','ui-admin-option-part-020',l);o.value=v;$('actionValue').append(o)}$('actionValue').value=value;$('actionDialog').showModal()}
