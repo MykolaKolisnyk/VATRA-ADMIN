@@ -32,62 +32,80 @@ let role='',token='',boundSession=null,view='dashboard',offset=0,search='',filte
 const fmt=n=>new Intl.NumberFormat('uk-UA').format(n??0), now=()=>new Date().toISOString();
 function notice(s='',err=false){$('notice').textContent=s;$('notice').className=err?'error':''}
 function publicKey(){if(location.protocol!=='https:')throw Error('Відкрийте панель через HTTPS.');const k=config.key;if(!/^sb_publishable_[A-Za-z0-9_-]+$/.test(k))throw Error('Публічний ключ Supabase не налаштовано.');return k}
-function storedSession(){
+// Independent admin Auth login; never read or change the social network's localStorage.
+const adminEmail='admin@vatra.example';
+const captchaSiteKey="0x4AAAAAAF3zmwtnC60B4gUQ";
+let captchaLoader=null;
+function loadCaptcha(){
+ if(window.turnstile?.render&&window.turnstile?.execute)return Promise.resolve();
+ if(captchaLoader)return captchaLoader;
+ captchaLoader=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  const fail=()=>{clearTimeout(timer);script.remove();reject(Error('Не вдалося завантажити перевірку Cloudflare.'))};
+  const timer=setTimeout(fail,20000);
+  script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';script.async=true;
+  script.onload=()=>{if(!window.turnstile?.render||!window.turnstile?.execute){fail();return}clearTimeout(timer);resolve()};
+  script.onerror=fail;document.head.append(script)
+ }).catch(e=>{captchaLoader=null;throw e});
+ return captchaLoader
+}
+async function captchaToken(){
+ const box=$('captchaBox'),mount=$('captchaWidget');box.hidden=false;
+ let widget=null,timer=null;
  try{
-  const key='sb-'+new URL(config.url).hostname.split('.')[0]+'-auth-token';
-  const session=JSON.parse(localStorage.getItem(key)||'null');
-  if(typeof session?.access_token!=='string')return null;
-  const raw=session.access_token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
-  const claims=JSON.parse(atob(raw.padEnd(Math.ceil(raw.length/4)*4,'=')));
-  if(!claims.sub||!claims.session_id||!Number.isFinite(claims.exp)||claims.exp*1000<=Date.now()+5000)return null;
-  return {token:session.access_token,uid:claims.sub,sid:claims.session_id};
- }catch{return null}
+  await loadCaptcha();
+  return await new Promise((resolve,reject)=>{
+   const fail=()=>reject(Error('Перевірку безпеки не завершено. Повторіть спробу.'));
+   timer=setTimeout(fail,120000);
+   widget=window.turnstile.render(mount,{sitekey:captchaSiteKey,theme:'light',language:'uk',size:'flexible',execution:'execute',appearance:'interaction-only','response-field':false,callback:t=>t?resolve(t):fail(),'error-callback':()=>{fail();return true},'expired-callback':fail,'timeout-callback':fail});
+   if(widget===null||widget===undefined){fail();return}window.turnstile.execute(widget)
+  })
+ }finally{clearTimeout(timer);if(widget!==null&&widget!==undefined)try{window.turnstile?.remove(widget)}catch{}mount.replaceChildren();box.hidden=true}
 }
-function currentToken(){
- const s=storedSession();
- if(!s||!boundSession||s.uid!==boundSession.uid||s.sid!==boundSession.sid)throw Error('Сесія VATRA завершилася або змінився акаунт. Увійдіть у VATRA знову.');
- token=s.token;return token;
-}
-async function request(path,body){
- const r=await fetch(config.url+path,{method:'POST',headers:{apikey:publicKey(),'Content-Type':'application/json',Authorization:'Bearer '+currentToken()},body:JSON.stringify(body),cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)});
+async function request(path,body,auth=true){
+ const headers={apikey:publicKey(),'Content-Type':'application/json'};
+ if(auth){if(!token)throw Error('Введіть ключ доступу.');headers.Authorization='Bearer '+token}
+ const r=await fetch(config.url+path,{method:'POST',headers,body:JSON.stringify(body),cache:'no-store',referrerPolicy:'no-referrer',signal:AbortSignal.timeout(20000)});
  let data;try{data=await r.json()}catch{data=null}
  if(!r.ok){
-  const e=Error(data?.code==='PGRST202'||r.status===404?'Серверні функції VATRA Admin ще не встановлені.':r.status===401||r.status===403?'Доступ не підтверджено. Перевірте акаунт VATRA та налаштування адміністратора.':data?.message||'Помилка сервера '+r.status);
+  const detail=data?.message||data?.msg||data?.error_description||'Помилка сервера '+r.status;
+  const e=Error(data?.code==='PGRST202'||r.status===404?'Серверні функції VATRA Admin ще не встановлені.':/invalid login credentials/i.test(detail)?'Ключ невірний або адміністративний доступ ще не налаштовано.':r.status===401||r.status===403?'Адміністративний доступ не підтверджено.':detail);
   e.status=r.status;throw e
  }
- return data;
+ return data
 }
 const rpc=(name,args={})=>request('/rest/v1/rpc/admin_'+name,args);
 function reset(){
  epoch++;role='';token='';boundSession=null;clearTimeout(sessionTimer);
  $('login').hidden=false;$('shell').hidden=true;$('content').replaceChildren();$('nav').replaceChildren();
- $('accessKey').value='';if($('actionDialog').open)$('actionDialog').close();action=null;notice();paintSession()
+ $('accessKey').value='';$('accessKey').type='password';$('toggleKey').replaceChildren(icon('eye'));$('toggleKey').setAttribute('aria-label','Показати ключ');$('toggleKey').setAttribute('aria-pressed','false');
+ if($('actionDialog').open)$('actionDialog').close();action=null;notice()
 }
-function paintSession(){
- const s=storedSession();$('sessionStatus').textContent=s?'Акаунт VATRA підтверджено. Введіть ключ доступу.':'Для доступу потрібен вхід у VATRA.';$('sessionStatus').classList.toggle('ready',!!s);
- $('loginForm').hidden=!s;$('vatraLogin').hidden=!!s;
+async function revokeAdmin(){
+ if(!token)return;
+ try{await rpc('lock')}catch{}
+ try{await request('/auth/v1/logout?scope=local',{})}catch{}
 }
 $('loginForm').onsubmit=async e=>{
  e.preventDefault();const b=e.submitter;if(b.disabled)return;b.disabled=true;$('loginError').textContent='';
  try{
-  boundSession=storedSession();if(!boundSession)throw Error('Спочатку увійдіть у VATRA.');
-  const key=$('accessKey').value;$('accessKey').value='';
+  publicKey();const key=$('accessKey').value;$('accessKey').value='';
+  const captcha=await captchaToken();
+  const session=await request('/auth/v1/token?grant_type=password',{email:adminEmail,password:key,gotrue_meta_security:{captcha_token:captcha}},false);
+  if(typeof session?.access_token!=='string')throw Error('Не вдалося підтвердити ключ.');
+  token=session.access_token;boundSession={};
   const result=await rpc('unlock',{p_key:key});
-  if(!result?.ok)throw Error(result?.code==='locked'?'Забагато спроб. Повторіть через 10 хвилин.':result?.code==='key_not_configured'?'Адміністративний ключ ще не налаштовано в Supabase.':'Невірний ключ доступу.');
+  if(!result?.ok)throw Error(result?.code==='locked'?'Забагато спроб. Повторіть через 10 хвилин.':result?.code==='key_not_configured'?'Адміністративний ключ ще не налаштовано.':'Ключ не підтверджено.');
   const confirmed=await rpc('read',{p_section:'session'});
   if(!['owner','moderator','analyst'].includes(confirmed?.role))throw Error('Доступ заборонено.');
   start(confirmed.role);
-  sessionTimer=setTimeout(()=>{reset();$('loginError').textContent='Час адміністративної сесії минув. Введіть ключ знову.'},Math.min(1800,Math.max(1,Number(result.expires_in)||1800))*1000);
- }catch(err){reset();$('loginError').textContent=err.message}finally{b.disabled=false;$('accessKey').value=''}
+  const ttl=Math.min(1800,Number(result.expires_in)||1800,Number(session.expires_in)||1800);
+  sessionTimer=setTimeout(()=>{reset();$('loginError').textContent='Введіть ключ доступу повторно.'},Math.max(1,ttl-5)*1000)
+ }catch(err){await revokeAdmin();reset();$('loginError').textContent=err.message}finally{b.disabled=false;$('accessKey').value=''}
 };
-async function logout(){
- let failure=false;try{if(boundSession)await rpc('lock')}catch{failure=true}finally{reset();$('loginError').textContent=failure?'Панель закрито локально. Серверну сесію не вдалося відкликати; вона закінчиться автоматично.':''}
-}
+async function logout(){await revokeAdmin();reset()}
 $('logout').onclick=logout;
-window.addEventListener('storage',()=>{if(boundSession){const s=storedSession();if(!s||s.uid!==boundSession.uid||s.sid!==boundSession.sid){reset();$('loginError').textContent='Акаунт VATRA змінився.'}}else paintSession()});
-window.addEventListener('focus',()=>{if(!role)paintSession()});
-function start(r){role=r;$('login').hidden=true;$('shell').hidden=false;$('role').textContent=labels[role]+' · захищена сесія';$('mode').textContent='РЕАЛЬНІ ДАНІ';$('mode').className='';const nav=$('nav');nav.replaceChildren();for(const [group,keys] of navGroups){const allowed=keys.filter(k=>!(role==='analyst'&&k!=='dashboard'||role!=='owner'&&['staff','settings'].includes(k)));if(!allowed.length)continue;nav.append(el('div','nav-group',group));for(const k of allowed){const [label,i]=sections[k],b=btn('',()=>go(k));b.dataset.view=k;b.append(icon(i),el('span','nav-text',label));nav.append(b)}}go('dashboard')}
-paintSession();
+function start(r){role=r;$('login').hidden=true;$('shell').hidden=false;$('role').textContent=labels[role]+' · захищений доступ';$('mode').textContent='РЕАЛЬНІ ДАНІ';$('mode').className='';const nav=$('nav');nav.replaceChildren();for(const [group,keys] of navGroups){const allowed=keys.filter(k=>!(role==='analyst'&&k!=='dashboard'||role!=='owner'&&['staff','settings'].includes(k)));if(!allowed.length)continue;nav.append(el('div','nav-group',group));for(const k of allowed){const [label,i]=sections[k],b=btn('',()=>go(k));b.dataset.view=k;b.append(icon(i),el('span','nav-text',label));nav.append(b)}}go('dashboard')}
 function go(k,q='',f=''){if(!sections[k]||!role||role==='analyst'&&k!=='dashboard')return;view=k;search=q;filter=f;offset=0;$('sidebar').classList.remove('open');$('title').textContent=sections[k][0];for(const b of $('nav').querySelectorAll('button[data-view]')){const active=b.dataset.view===k;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}closeMenu();load()}
 function closeMenu(){$('sidebar').classList.remove('open');$('menu').setAttribute('aria-expanded','false');$('navBackdrop').hidden=true}
 $('menu').onclick=()=>{if($('sidebar').classList.contains('open'))closeMenu();else{$('sidebar').classList.add('open');$('navBackdrop').hidden=false;$('menu').setAttribute('aria-expanded','true')}};
@@ -128,6 +146,6 @@ function renderUserCards(rows){
  return grid;
 }
 function renderTable(d){const content=$('content');const descriptions={reports:'Розгляд скарг на профілі та фото. Прийняття скарги фіксує рішення; блокування користувача виконується окремо.',posts:'Лише публічні дописи. Архівація оборотна.',comments:'Коментарі до публічних особистих дописів.',communities:'Каталог спільнот (перегляд).',stories:'Публічні історії (перегляд).',market:'Перевірка оголошень та журнал модерації.',staff:'Доступ до адміністративного застосунку. Власника не можна відкликати з панелі.',audit:'Журнал зафіксованих адміністративних змін.'};if(descriptions[view])content.append(el('p','section-note',descriptions[view]));const toolbar=el('form','toolbar'),input=el('input');input.placeholder=view==='users'?'Ім’я або точний VATRA ID':'Пошук за ID, назвою або текстом';input.setAttribute('aria-label','Пошук');input.value=search;const select=el('select');select.setAttribute('aria-label','Фільтр');for(const f of [' ',...(filters[view]||[])]){const o=el('option','',f===' '?'Усі записи':f==='verified'?'Верифіковані':labels[f]||f);o.value=f===' '?'':f;select.append(o)}select.value=filter;const submit=el('button','primary','Пошук');submit.type='submit';toolbar.append(input);if(filters[view])toolbar.append(select);toolbar.append(submit,btn('Скинути',()=>{search=filter='';offset=0;load()}));toolbar.onsubmit=e=>{e.preventDefault();search=input.value.trim();filter=select.value;offset=0;load()};select.onchange=()=>{search=input.value.trim();filter=select.value;offset=0;load()};content.append(toolbar);const rows=Array.isArray(d)?d:[];if(view==='users'&&rows.length)content.append(renderUserCards(rows));const tbl=el('div','table-box');const table=el('table'),head=el('thead'),tr=el('tr');for(const [,name] of columns[view])tr.append(el('th','',name));tr.append(el('th','','Дії'));head.append(tr);const body=el('tbody');for(const row of rows.slice(0,50)){const tr=el('tr');for(const [key] of columns[view]){const td=el('td', ['body','details','reason','resolution','description'].includes(key)?'long':key==='id'||key==='actor'?'id':'');td.append(formatValue(key,row[key]));tr.append(td)}const td=el('td','actions');const actions=rowActions(view,row);if(actions.length)td.append(...actions);else td.append(el('span','muted','—'));tr.append(td);body.append(tr)}table.append(head,body);if(!rows.length)tbl.append(el('div','empty','Записів не знайдено'));else tbl.append(table);if(view!=='users'||!rows.length)content.append(tbl);const pager=el('div','pager'),controls=el('div');const prev=btn('← Назад',()=>{offset=Math.max(0,offset-50);load()}),next=btn('Далі →',()=>{offset+=50;load()});prev.disabled=offset===0;next.disabled=rows.length<=50;controls.append(prev,next);pager.append(el('span','muted',rows.length?`${offset+1}–${offset+Math.min(50,rows.length)}`:'0 записів'),controls);content.append(pager)}
-function renderSettings(d){const c=el('div','settings'),p=el('div','panel');p.append(el('h2','','Технічний режим'),el('p','muted','Змінює наявний прапорець site_maintenance у VATRA. Це може обмежити доступ до основного сайту.'),pill(d.maintenance?'pending':'visible',d.maintenance?'Увімкнено':'Вимкнено'),el('p','',''),btn(d.maintenance?'Вимкнути технічний режим':'Увімкнути технічний режим',()=>openAction('Технічний режим','maintenance','1',String(!d.maintenance),null,'Уся платформа'),'danger'));const p2=el('div','panel');p2.append(el('h2','','Безпека'),el('p','muted','Доступ через чинну сесію VATRA та окремий ключ. Сервер перевіряє роль і строк розблокування. Дії записуються в журнал.'));c.append(p,p2);$('content').append(c)}
+function renderSettings(d){const c=el('div','settings'),p=el('div','panel');p.append(el('h2','','Технічний режим'),el('p','muted','Змінює наявний прапорець site_maintenance у VATRA. Це може обмежити доступ до основного сайту.'),pill(d.maintenance?'pending':'visible',d.maintenance?'Увімкнено':'Вимкнено'),el('p','',''),btn(d.maintenance?'Вимкнути технічний режим':'Увімкнути технічний режим',()=>openAction('Технічний режим','maintenance','1',String(!d.maintenance),null,'Уся платформа'),'danger'));const p2=el('div','panel');p2.append(el('h2','','Безпека'),el('p','muted','Незалежний адміністративний доступ через ключ. Сервер перевіряє права та строк доступу. Дії записуються в журнал.'));c.append(p,p2);$('content').append(c)}
 function openAction(label,act,id,value,opts,name){if(!role||writing)return;action={act,id,value};$('actionTitle').textContent=label;$('actionTarget').textContent='Об’єкт: '+name;$('reason').value='';$('actionError').textContent='';$('valueLabel').hidden=!opts;$('actionValue').replaceChildren();if(opts)for(const [v,l] of opts){const o=el('option','',l);o.value=v;$('actionValue').append(o)}$('actionValue').value=value;$('actionDialog').showModal()}
 function closeAction(){if(!writing){$('actionDialog').close();action=null}}$('closeDialog').onclick=closeAction;$('cancelAction').onclick=closeAction;$('actionDialog').addEventListener('cancel',e=>{if(writing)e.preventDefault();else action=null});$('actionForm').onsubmit=async e=>{e.preventDefault();if(writing||!action)return;const a={...action},why=$('reason').value.trim();if(why.length<3){$('actionError').textContent='Вкажіть причину (мінімум 3 символи).';return}if(!$('valueLabel').hidden)a.value=$('actionValue').value;writing=true;$('confirmAction').disabled=true;try{const session=boundSession;const result=await rpc('mutate',{p_action:a.act,p_target:a.id,p_value:a.value,p_reason:why});if(!role||session!==boundSession)return;if(result?.ok!==true)throw Error('Сервер не підтвердив виконання дії.');$('actionDialog').close();action=null;await load();if(role&&session===boundSession)notice('Дію виконано та записано в журнал.')}catch(err){$('actionError').textContent=err.message}finally{writing=false;$('confirmAction').disabled=false}};
