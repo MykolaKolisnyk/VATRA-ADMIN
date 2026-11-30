@@ -202,6 +202,13 @@ begin
   if p_value not in ('resolved','dismissed') then raise exception 'Invalid state'; end if;
   update public.marketplace_cases set state=p_value,resolution=why where id=p_target::uuid and state='open' returning jsonb_build_object('status',state) into new_data;
   if not found then raise exception 'Case already resolved or missing'; end if;
+ elsif p_action='audit_clear' then
+  if r<>'owner' or p_target<>'all' or p_value<>'confirm' then raise exception 'Owner only / confirmation required' using errcode='42501'; end if;
+  -- Only this application's history. Never touch Auth or database security logs.
+  delete from admin_private.admin_audit where action<>'audit_clear';
+  get diagnostics n=row_count;
+  new_data:=jsonb_build_object('removed',n);
+  why:='Очищено журнал адміністративних дій';
  elsif p_action='maintenance' then
   if r<>'owner' or p_value not in ('true','false') or p_target<>'1' then raise exception 'Owner only / invalid state'; end if;
   select jsonb_build_object('enabled',enabled) into old_data from public.site_maintenance where id=1 for update;
