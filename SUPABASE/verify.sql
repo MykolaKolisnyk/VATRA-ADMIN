@@ -25,5 +25,5 @@ select 'pgcrypto',case when exists(select 1 from pg_extension e join pg_namespac
 union all
 select 'technical Auth account',case when (select count(*) from auth.users where lower(email)='admin@vatra.example' and email_confirmed_at is not null and deleted_at is null and (banned_until is null or banned_until<=now()))=1 then 'OK' else 'NOT CONFIGURED' end;
 -- After installation and owner.sql, run separately:
--- select count(*)=1 as owner_ready from admin_private.admin_staff s join auth.users u on u.id=s.user_id where s.role='owner' and s.key_hash is not null and lower(u.email)='admin@vatra.example' and u.email_confirmed_at is not null and u.deleted_at is null;
+-- select count(*)=1 as owner_ready from admin_private.admin_staff s join auth.users u on u.id=s.user_id where s.role='owner' and s.key_hash is null and lower(u.email)='admin@vatra.example' and u.email_confirmed_at is not null and u.deleted_at is null;
 -- These catalog checks are not a substitute for the behavioral tests in STAGING.md.
