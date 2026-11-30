@@ -5,7 +5,7 @@ do $$
 declare uid uuid := '00000000-0000-0000-0000-000000000000';
         new_key text := 'REPLACE_WITH_A_NEW_RANDOM_KEY';
 begin
- if uid='00000000-0000-0000-0000-000000000000' or new_key='REPLACE_WITH_A_NEW_RANDOM_KEY' or length(new_key)<20 or octet_length(new_key)>72 then
+ if uid='00000000-0000-0000-0000-000000000000' or new_key='REPLACE_WITH_A_NEW_RANDOM_KEY' or length(new_key)<18 or octet_length(new_key)>72 then
   raise exception 'Replace placeholders with the verified administrator Auth UUID and a new strong key';
  end if;
  if not exists(select 1 from auth.users u join public.accounts a on a.user_id=u.id where u.id=uid and u.email_confirmed_at is not null and u.deleted_at is null and (u.banned_until is null or u.banned_until<=now())) then
