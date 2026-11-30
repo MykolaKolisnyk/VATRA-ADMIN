@@ -14,6 +14,50 @@ async function request(path,body,auth=true){const key=publicKey();const h={'apik
 const rpc=(name,args)=>request('/rest/v1/rpc/vatra_admin_'+name,args);
 function setToken(s){if(typeof s?.access_token!=='string')throw Error('Не вдалося отримати сесію');token=s.access_token;clearTimeout(sessionTimer);sessionTimer=setTimeout(()=>{if(mode==='live'||token){reset();$('loginError').textContent='Сесія завершилася. Увійдіть знову.'}},Math.max(1000,(Number(s.expires_in)||3600)*1000-5000));}
 async function enterLive(){const s=await rpc('read',{p_section:'session'});if(!['owner','moderator','analyst'].includes(s?.role))throw Error('Доступ заборонено');start('live',s.role)}
+// Use the existing VATRA Turnstile widget; every login gets a fresh token.
+const captchaSiteKey="0x4AAAAAAF3zmwtnC60B4gUQ";
+let captchaLoader=null;
+function loadCaptcha(){
+ if(window.turnstile?.render&&window.turnstile?.execute)return Promise.resolve();
+ if(captchaLoader)return captchaLoader;
+ captchaLoader=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  const fail=()=>{clearTimeout(timeout);script.remove();reject(Error('Не вдалося завантажити Cloudflare. Перевірте з’єднання та блокувальник реклами.'));};
+  const timeout=setTimeout(fail,20000);
+  script.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+  script.async=true;
+  script.onload=()=>{if(!window.turnstile?.render||!window.turnstile?.execute){fail();return;}clearTimeout(timeout);resolve();};
+  script.onerror=fail;document.head.append(script);
+ }).catch(err=>{captchaLoader=null;throw err});
+ return captchaLoader;
+}
+async function captchaToken(){
+ const box=$('captchaBox'), mount=$('captchaWidget'), status=$('captchaStatus');
+ box.hidden=false;status.textContent='Завантаження перевірки…';
+ let widget=null,timeout=null;
+ try{
+  await loadCaptcha();
+  status.textContent='Підтвердьте, що ви не робот.';
+  return await new Promise((resolve,reject)=>{
+   const fail=message=>reject(Error(message));
+   timeout=setTimeout(()=>fail('Час перевірки минув. Повторіть спробу.'),120000);
+   widget=window.turnstile.render(mount,{
+    sitekey:captchaSiteKey,theme:'light',language:'uk',size:'flexible',execution:'execute',
+    appearance:'always','response-field':false,
+    callback:value=>typeof value==='string'&&value.length?resolve(value):fail('Перевірка не завершена.'),
+    'error-callback':()=>{fail('Cloudflare не вдалося виконати перевірку. Перевірте дозвіл домену в Turnstile.');return true},
+    'expired-callback':()=>fail('Перевірка прострочена. Повторіть спробу.'),
+    'timeout-callback':()=>fail('Час перевірки минув. Повторіть спробу.')
+   });
+   if(widget===null||widget===undefined){fail('Не вдалося створити перевірку.');return;}
+   window.turnstile.execute(widget);
+  });
+ }finally{
+  clearTimeout(timeout);
+  if(widget!==null&&widget!==undefined)try{window.turnstile?.remove(widget)}catch{}
+  mount.replaceChildren();box.hidden=true;status.textContent='';
+ }
+}
 async function prepareMfa(){
  const u=await request('/auth/v1/user');
  let f=(u.factors||[]).find(x=>x.factor_type==='totp'&&x.status==='verified');
@@ -27,16 +71,18 @@ async function prepareMfa(){
  factor=f.id;$('loginForm').hidden=true;$('mfaForm').hidden=false;$('code').focus();
 }
 $('loginForm').onsubmit=async e=>{
- e.preventDefault();const b=e.submitter;b.disabled=true;$('loginError').textContent='';
+ e.preventDefault();const b=e.submitter;if(b.disabled)return;b.disabled=true;$('demo').disabled=true;$('loginError').textContent='';
  try{
+  publicKey();
   const accessKey=$('accessKey').value;
   $('accessKey').value='';
-  const session=await request('/auth/v1/token?grant_type=password',{email:config.adminEmail,password:accessKey},false);
+  const captcha=await captchaToken();
+  const session=await request('/auth/v1/token?grant_type=password',{email:config.adminEmail,password:accessKey,gotrue_meta_security:{captcha_token:captcha}},false);
   setToken(session);await prepareMfa();
  }catch(err){
   reset();
   $('loginError').textContent=/invalid login|invalid credentials/i.test(err.message)?'Невірний ключ доступу або адміністративний акаунт ще не налаштовано.':err.message;
- }finally{b.disabled=false;$('accessKey').value=''}
+ }finally{b.disabled=false;$('demo').disabled=false;$('accessKey').value=''}
 };
 $('mfaForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('loginError').textContent='';try{const c=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/challenge',{});const s=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/verify',{challenge_id:c.id,code:$('code').value});setToken(s);$('totpSecret').textContent='';$('mfaSetup').hidden=true;await enterLive()}catch(err){$('loginError').textContent=/vatra_admin_read|PGRST202/i.test(err.message)?'Серверну частину VATRA Admin ще не встановлено.':err.message}finally{b.disabled=false;$('code').value=''}};
 function reset(){epoch++;mode='';role='';token='';factor='';demoData=null;clearTimeout(sessionTimer);$('login').hidden=false;$('shell').hidden=true;$('content').replaceChildren();$('nav').replaceChildren();$('mfaForm').hidden=true;$('loginForm').hidden=false;$('code').value='';$('accessKey').value='';$('totpSecret').textContent='';$('mfaSetup').hidden=true;if($('actionDialog').open)$('actionDialog').close();action=null;notice()}
