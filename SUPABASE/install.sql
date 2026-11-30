@@ -1,4 +1,4 @@
--- VATRA Admin v1. Review on a staging Supabase project before installing in production.
+-- VATRA Admin: staged integration; requires review and owner provisioning in SQL Editor.
 -- No existing policies are removed. Do not expose vatra_admin_private in Data API settings.
 begin;
 create schema if not exists vatra_admin_private;
@@ -17,17 +17,67 @@ create table if not exists vatra_admin_private.audit (
 alter table vatra_admin_private.staff enable row level security;
 alter table vatra_admin_private.audit enable row level security;
 revoke all on all tables in schema vatra_admin_private from public, anon, authenticated;
+create table if not exists vatra_admin_private.access_keys (
+ user_id uuid primary key references vatra_admin_private.staff(user_id) on delete cascade,
+ key_hash text not null, failures integer not null default 0, locked_until timestamptz
+);
+create table if not exists vatra_admin_private.unlocks (
+ session_id uuid primary key, user_id uuid not null references vatra_admin_private.staff(user_id) on delete cascade,
+ expires_at timestamptz not null
+);
+alter table vatra_admin_private.access_keys enable row level security;
+alter table vatra_admin_private.unlocks enable row level security;
+revoke all on vatra_admin_private.access_keys,vatra_admin_private.unlocks from public,anon,authenticated;
+create or replace function vatra_admin_private.current_staff() returns text
+language plpgsql security definer set search_path='' as $$
+declare r text;
+begin
+ if auth.uid() is null then raise exception 'VATRA session required' using errcode='42501'; end if;
+ select s.role into r from vatra_admin_private.staff s join auth.users u on u.id=s.user_id
+ where s.user_id=auth.uid() and u.email_confirmed_at is not null and u.deleted_at is null and (u.banned_until is null or u.banned_until<=now())
+ and exists(select 1 from auth.sessions z where z.user_id=u.id and z.id::text=auth.jwt()->>'session_id' and (z.not_after is null or z.not_after>now()));
+ if r is null then raise exception 'Administrator access denied' using errcode='42501'; end if;
+ return r;
+end; $$;
 create or replace function vatra_admin_private.require_staff() returns text
 language plpgsql security definer set search_path='' as $$
 declare r text;
 begin
- if auth.uid() is null or coalesce(auth.jwt()->>'aal','') <> 'aal2' then raise exception 'Administrator MFA required' using errcode='42501'; end if;
- select s.role into r from vatra_admin_private.staff s join auth.users u on u.id=s.user_id
- where s.user_id=auth.uid() and u.deleted_at is null and (u.banned_until is null or u.banned_until<=now())
- and exists(select 1 from auth.sessions z where z.user_id=u.id and z.id::text=auth.jwt()->>'session_id');
- if r is null then raise exception 'Administrator access denied' using errcode='42501'; end if;
+ r:=vatra_admin_private.current_staff();
+ if not exists(select 1 from vatra_admin_private.unlocks x where x.user_id=auth.uid() and x.session_id::text=auth.jwt()->>'session_id' and x.expires_at>now()) then
+  raise exception 'Administrator access key required' using errcode='42501';
+ end if;
  return r;
 end; $$;
+create or replace function vatra_admin_private.unlock(p_key text) returns jsonb
+language plpgsql security definer set search_path='' as $$
+declare r text; k vatra_admin_private.access_keys%rowtype; sid uuid;
+begin
+ r:=vatra_admin_private.current_staff();
+ sid:=(auth.jwt()->>'session_id')::uuid;
+ select * into k from vatra_admin_private.access_keys where user_id=auth.uid() for update;
+ if not found then return jsonb_build_object('ok',false,'code','key_not_configured'); end if;
+ if k.locked_until>now() then return jsonb_build_object('ok',false,'code','locked'); end if;
+ if k.locked_until is not null then k.failures:=0; end if;
+ if p_key is null or octet_length(p_key)>72 or length(p_key)<12 or extensions.crypt(p_key,k.key_hash) is distinct from k.key_hash then
+  update vatra_admin_private.access_keys set failures=k.failures+1,locked_until=case when k.failures+1>=5 then now()+interval '10 minutes' else null end where user_id=auth.uid();
+  return jsonb_build_object('ok',false,'code','invalid');
+ end if;
+ update vatra_admin_private.access_keys set failures=0,locked_until=null where user_id=auth.uid();
+ delete from vatra_admin_private.unlocks where expires_at<=now();
+ insert into vatra_admin_private.unlocks(session_id,user_id,expires_at) values(sid,auth.uid(),now()+interval '30 minutes') on conflict(session_id) do update set expires_at=excluded.expires_at,user_id=excluded.user_id;
+ insert into vatra_admin_private.audit(actor,action,target,reason) values(auth.uid(),'admin_unlock',auth.uid()::text,'Access key verified');
+ return jsonb_build_object('ok',true,'role',r,'expires_in',1800);
+end; $$;
+create or replace function vatra_admin_private.lock_panel() returns boolean
+language plpgsql security definer set search_path='' as $$
+begin
+ perform vatra_admin_private.current_staff();
+ delete from vatra_admin_private.unlocks where user_id=auth.uid() and session_id::text=auth.jwt()->>'session_id';
+ return true;
+end; $$;
+create or replace function public.vatra_admin_unlock(p_key text) returns jsonb language sql security invoker set search_path='' as $$ select vatra_admin_private.unlock(p_key); $$;
+create or replace function public.vatra_admin_lock() returns boolean language sql security invoker set search_path='' as $$ select vatra_admin_private.lock_panel(); $$;
 create or replace function vatra_admin_private.read_data(p_section text,p_search text,p_filter text,p_offset integer) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare r text; result jsonb; q text:=left(coalesce(p_search,''),200); f text:=coalesce(p_filter,''); o integer:=greatest(0,least(coalesce(p_offset,0),100000));
@@ -143,4 +193,7 @@ revoke all on function public.vatra_admin_read(text,text,text,integer),public.va
 grant usage on schema vatra_admin_private to authenticated;
 grant execute on function vatra_admin_private.read_data(text,text,text,integer),vatra_admin_private.mutate(text,text,text,text) to authenticated;
 grant execute on function public.vatra_admin_read(text,text,text,integer),public.vatra_admin_mutate(text,text,text,text) to authenticated;
+revoke all on function public.vatra_admin_unlock(text),public.vatra_admin_lock() from public,anon,authenticated;
+grant execute on function public.vatra_admin_unlock(text),public.vatra_admin_lock() to authenticated;
+grant execute on function vatra_admin_private.unlock(text),vatra_admin_private.lock_panel() to authenticated;
 commit;
