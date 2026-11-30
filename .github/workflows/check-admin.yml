@@ -14,4 +14,4 @@ jobs:
         with:
           node-version: 22
       - run: node --check script.js
-      - run: node tests/restriction-appeals.mjs
+      - run: node tests/official-notifications.mjs
