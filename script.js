@@ -96,8 +96,8 @@ $('loginForm').onsubmit=async e=>{
   const session=await request('/auth/v1/token?grant_type=password',{email:adminEmail,password:key,gotrue_meta_security:{captcha_token:captcha}},false);
   if(typeof session?.access_token!=='string')throw Error('Не вдалося підтвердити ключ.');
   token=session.access_token;boundSession={};
-  const result=await rpc('unlock',{p_key:key});
-  if(!result?.ok)throw Error(result?.code==='locked'?'Забагато спроб. Повторіть через 10 хвилин.':result?.code==='key_not_configured'?'Адміністративний ключ ще не налаштовано.':'Ключ не підтверджено.');
+  const result=await rpc('unlock',{p_key:''});
+  if(!result?.ok)throw Error(result?.code==='locked'?'Забагато спроб. Повторіть через 10 хвилин.':result?.code==='key_not_configured'?'Адміністративний доступ ще не налаштовано.':result?.code==='fresh_password_required'?'Повторіть вхід за ключем.':'Ключ не підтверджено.');
   const confirmed=await rpc('read',{p_section:'session'});
   if(!['owner','moderator','analyst'].includes(confirmed?.role))throw Error('Доступ заборонено.');
   start(confirmed.role);
