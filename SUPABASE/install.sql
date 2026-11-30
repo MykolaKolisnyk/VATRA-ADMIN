@@ -108,7 +108,7 @@ begin
  'age',a.created_at<=now()-interval '7 days',
  'photo',exists(select 1 from public.profile_media m join storage.objects o on o.bucket_id='avatars' and o.name=m.avatar_path where m.vatra_id=a.vatra_id and m.avatar_path ~ ('^'||a.vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$')),
  'public',coalesce((select profile_visibility='public' from public.profile_preferences where vatra_id=a.vatra_id),true),
- 'post',exists(select 1 from public.feed_posts where author_id=a.user_id and author_vatra_id=a.vatra_id and visibility='public' and archived_at is null and shared_post_id is null and created_at>=now()-interval '90 days' and not is_clip),
+ 'post',exists(select 1 from public.feed_posts where author_id=a.user_id and author_vatra_id=a.vatra_id and visibility='public' and archived_at is null and shared_post_id is null and created_at>=now()-interval '30 days' and not is_clip),
  'email',exists(select 1 from auth.users where id=a.user_id and email_confirmed_at is not null and deleted_at is null and (banned_until is null or banned_until<=now())),
  'active',not exists(select 1 from public.account_states where vatra_id=a.vatra_id and (state='deleted' or state='blocked' and (blocked_until is null or blocked_until>now())))
  );
