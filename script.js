@@ -1,6 +1,6 @@
 'use strict';
 // Налаштування: тільки publishable або anon key, ніколи service_role.
-const config = Object.freeze({url:'https://cxrcycxrlkufozomsxcs.supabase.co',key:''});
+const config = Object.freeze({url:'https://cxrcycxrlkufozomsxcs.supabase.co',key:'sb_publishable_oKypZDxi8PP1oxSylfh5wQ_H6HxeM-i',adminEmail:'admin@vatra.example'});
 const $=id=>document.getElementById(id), el=(tag,cls,text)=>{const a=document.createElement(tag);if(cls)a.className=cls;if(text!==undefined)a.textContent=String(text);return a}, btn=(label,fn,cls)=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b};
 const labels={active:'Активний',blocked:'Заблокований',deleted:'Видалений',open:'Відкрита',resolved:'Розглянута',dismissed:'Відхилена',visible:'Видимий',archived:'Архівний',hidden:'Прихований',possible_spam:'Можливий спам',pending:'Очікує',approved:'Схвалено',rejected:'Відхилено',expired:'Завершена',owner:'Власник',moderator:'Модератор',analyst:'Аналітик',report:'Скарга',appeal:'Апеляція'};
 const sections={dashboard:['Огляд','▦'],users:['Користувачі','♙'],reports:['Скарги на профілі','⚑'],posts:['Публікації','▤'],comments:['Коментарі','☷'],communities:['Спільноти','◉'],stories:['Історії','◌'],market:['Маркетплейс','▣'],cases:['Скарги й апеляції','◇'],staff:['Команда','♧'],audit:['Журнал дій','≡'],settings:['Налаштування','⚙']};
@@ -14,9 +14,32 @@ async function request(path,body,auth=true){const key=publicKey();const h={'apik
 const rpc=(name,args)=>request('/rest/v1/rpc/vatra_admin_'+name,args);
 function setToken(s){if(typeof s?.access_token!=='string')throw Error('Не вдалося отримати сесію');token=s.access_token;clearTimeout(sessionTimer);sessionTimer=setTimeout(()=>{if(mode==='live'||token){reset();$('loginError').textContent='Сесія завершилася. Увійдіть знову.'}},Math.max(1000,(Number(s.expires_in)||3600)*1000-5000));}
 async function enterLive(){const s=await rpc('read',{p_section:'session'});if(!['owner','moderator','analyst'].includes(s?.role))throw Error('Доступ заборонено');start('live',s.role)}
-$('loginForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('loginError').textContent='';try{const s=await request('/auth/v1/token?grant_type=password',{email:$('email').value.trim(),password:$('password').value},false);$('password').value='';setToken(s);const u=await request('/auth/v1/user');const f=(u.factors||[]).find(x=>x.factor_type==='totp'&&x.status==='verified');if(!f)throw Error('Потрібен попередньо налаштований TOTP у вашому акаунті Supabase.');factor=f.id;$('loginForm').hidden=true;$('mfaForm').hidden=false;$('code').focus()}catch(err){reset();$('loginError').textContent=err.message}finally{b.disabled=false;$('password').value=''}};
-$('mfaForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('loginError').textContent='';try{const c=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/challenge',{});const s=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/verify',{challenge_id:c.id,code:$('code').value});setToken(s);await enterLive()}catch(err){$('loginError').textContent=err.message}finally{b.disabled=false;$('code').value=''}};
-function reset(){epoch++;mode='';role='';token='';factor='';demoData=null;clearTimeout(sessionTimer);$('login').hidden=false;$('shell').hidden=true;$('content').replaceChildren();$('nav').replaceChildren();$('mfaForm').hidden=true;$('loginForm').hidden=false;$('code').value='';$('password').value='';if($('actionDialog').open)$('actionDialog').close();action=null;notice()}
+async function prepareMfa(){
+ const u=await request('/auth/v1/user');
+ let f=(u.factors||[]).find(x=>x.factor_type==='totp'&&x.status==='verified');
+ $('mfaSetup').hidden=true;$('totpSecret').textContent='';
+ if(!f){
+  // A dedicated administrator may enroll a factor after password authentication.
+  f=await request('/auth/v1/factors',{factor_type:'totp',friendly_name:'VATRA Admin '+Date.now()});
+  if(!f?.id||typeof f.totp?.secret!=='string')throw Error('Не вдалося налаштувати двофакторний захист.');
+  $('totpSecret').textContent=f.totp.secret;$('mfaSetup').hidden=false;
+ }
+ factor=f.id;$('loginForm').hidden=true;$('mfaForm').hidden=false;$('code').focus();
+}
+$('loginForm').onsubmit=async e=>{
+ e.preventDefault();const b=e.submitter;b.disabled=true;$('loginError').textContent='';
+ try{
+  const accessKey=$('accessKey').value;
+  $('accessKey').value='';
+  const session=await request('/auth/v1/token?grant_type=password',{email:config.adminEmail,password:accessKey},false);
+  setToken(session);await prepareMfa();
+ }catch(err){
+  reset();
+  $('loginError').textContent=/invalid login|invalid credentials/i.test(err.message)?'Невірний ключ доступу або адміністративний акаунт ще не налаштовано.':err.message;
+ }finally{b.disabled=false;$('accessKey').value=''}
+};
+$('mfaForm').onsubmit=async e=>{e.preventDefault();const b=e.submitter;b.disabled=true;$('loginError').textContent='';try{const c=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/challenge',{});const s=await request('/auth/v1/factors/'+encodeURIComponent(factor)+'/verify',{challenge_id:c.id,code:$('code').value});setToken(s);$('totpSecret').textContent='';$('mfaSetup').hidden=true;await enterLive()}catch(err){$('loginError').textContent=/vatra_admin_read|PGRST202/i.test(err.message)?'Серверну частину VATRA Admin ще не встановлено.':err.message}finally{b.disabled=false;$('code').value=''}};
+function reset(){epoch++;mode='';role='';token='';factor='';demoData=null;clearTimeout(sessionTimer);$('login').hidden=false;$('shell').hidden=true;$('content').replaceChildren();$('nav').replaceChildren();$('mfaForm').hidden=true;$('loginForm').hidden=false;$('code').value='';$('accessKey').value='';$('totpSecret').textContent='';$('mfaSetup').hidden=true;if($('actionDialog').open)$('actionDialog').close();action=null;notice()}
 async function logout(){const live=!!token;if(live){try{await request('/auth/v1/logout?scope=local',{})}catch{}}reset()}
 $('logout').onclick=logout;$('cancelMfa').onclick=logout;$('demo').onclick=()=>{reset();demoData=seed();start('demo','owner')};
 function start(m,r){mode=m;role=r;$('login').hidden=true;$('shell').hidden=false;$('role').textContent=labels[role]+' · '+(mode==='demo'?'демонстрація':'MFA підтверджено');$('mode').textContent=mode==='demo'?'ДЕМО · НЕ РЕАЛЬНІ ДАНІ':'РЕАЛЬНЕ ПІДКЛЮЧЕННЯ';$('mode').className=mode==='demo'?'demo':'';const nav=$('nav');nav.replaceChildren();for(const [k,[label,icon]] of Object.entries(sections)){if(role==='analyst'&&k!=='dashboard'||role!=='owner'&&k==='staff'||role!=='owner'&&k==='settings')continue;const b=btn('',()=>go(k));b.dataset.view=k;b.append(el('span','navicon',icon),el('span','',label));nav.append(b)}go('dashboard')}
