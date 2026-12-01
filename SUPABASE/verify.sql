@@ -38,6 +38,12 @@ select 'report evidence policy',case
  when exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname in ('vatra_admin_exact_report_photo','admin_exact-report-photo') and permissive='PERMISSIVE' and cmd='SELECT' and roles='{authenticated}'::name[] and qual like '%admin_private."can_read-report-photo"%') then 'OK'
  else 'FAIL: evidence policy definition' end
 union all
+select 'audit identity sequence',case
+ when to_regclass('admin_private.admin_audit') is null then 'NOT INSTALLED'
+ when (select count(*) from pg_class c where c.relnamespace=to_regnamespace('admin_private') and c.relkind='S' and c.relname in ('admin_audit_id_seq','admin_audit-id-seq'))<>1 then 'FAIL: missing or duplicate audit sequence'
+ when exists(select 1 from pg_class c join pg_depend d on d.classid='pg_class'::regclass and d.objid=c.oid and d.refclassid='pg_class'::regclass and d.deptype='i' join pg_attribute a on a.attrelid=d.refobjid and a.attnum=d.refobjsubid where c.relnamespace=to_regnamespace('admin_private') and c.relkind='S' and c.relname in ('admin_audit_id_seq','admin_audit-id-seq') and a.attrelid=to_regclass('admin_private.admin_audit') and a.attname='id' and a.attidentity='a' and not a.attisdropped and not has_sequence_privilege('anon',c.oid,'USAGE,SELECT,UPDATE') and not has_sequence_privilege('authenticated',c.oid,'USAGE,SELECT,UPDATE') and not has_sequence_privilege('service_role',c.oid,'USAGE,SELECT,UPDATE')) then 'OK'
+ else 'FAIL: audit identity binding or direct access' end
+union all
 select 'legacy restriction RPC',case when to_regprocedure('public.vatra_my_restriction()') is null then 'OK' else 'TRANSITIONAL: remove after supported VATRA client cutover' end;
 -- After installation and owner.sql, run separately:
 -- select count(*)=1 as owner_ready from admin_private.admin_staff s join auth.users u on u.id=s.user_id where s.role='owner' and s.key_hash is null and lower(u.email)='admin@vatra.example' and u.email_confirmed_at is not null and u.deleted_at is null;
