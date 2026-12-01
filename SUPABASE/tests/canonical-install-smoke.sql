@@ -1,7 +1,7 @@
--- Run only in disposable admin_install_ci after install.sql and owner.sql.
+-- Run only in disposable admin_canonical_ci after install.sql and owner.sql.
 begin;
 do $$ begin
- if current_database()<>'admin_install_ci' or current_user<>'postgres' then raise exception 'CI database required'; end if;
+ if current_database()<>'admin_canonical_ci' or current_user<>'postgres' then raise exception 'CI database required'; end if;
  if (select count(*) from pg_class where relnamespace='admin_private'::regnamespace and relkind='r')<>3 then raise exception 'unexpected private tables'; end if;
  if (select count(*) from pg_proc where pronamespace='admin_private'::regnamespace)<>10 then raise exception 'unexpected private routines'; end if;
  if to_regprocedure('public.vatra_my_restriction()') is not null then raise exception 'legacy alias recreated'; end if;
