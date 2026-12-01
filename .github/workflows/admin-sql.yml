@@ -45,3 +45,25 @@ jobs:
           grep -q 'Existing ADMIN installation' /tmp/admin-repeat.txt
           sql -At < SUPABASE/verify.sql | tee /tmp/admin-after.txt
           cmp /tmp/admin-verify.txt /tmp/admin-after.txt
+      - name: Verify canonical installation separately on migrated synthetic base
+        env:
+          TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$TEST_CONTAINER" createdb -U postgres admin_canonical_ci
+          # Roles exist at cluster level from the legacy test; remove only those fixture statements.
+          sql() { docker exec -i "$TEST_CONTAINER" psql -X -U postgres -d admin_canonical_ci -v ON_ERROR_STOP=1 "$@"; }
+          sed '/^create role /d' SUPABASE/tests/canonical-base-fixture.sql | sql
+          sql < SUPABASE/install-canonical.sql
+          sql < SUPABASE/owner.sql
+          sql < SUPABASE/tests/canonical-routine-hashes.sql
+          sql -At < SUPABASE/verify.sql | tee /tmp/admin-canonical-verify.txt
+          test "$(grep -c '|OK$' /tmp/admin-canonical-verify.txt)" = 20
+          sql < SUPABASE/tests/canonical-install-smoke.sql
+          if sql < SUPABASE/install-canonical.sql > /tmp/admin-canonical-repeat.txt 2>&1; then
+            echo "Repeated canonical installation unexpectedly succeeded"
+            exit 1
+          fi
+          grep -q 'Existing ADMIN installation' /tmp/admin-canonical-repeat.txt
+          sql -At < SUPABASE/verify.sql | tee /tmp/admin-canonical-after.txt
+          cmp /tmp/admin-canonical-verify.txt /tmp/admin-canonical-after.txt
