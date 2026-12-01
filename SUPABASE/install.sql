@@ -1,30 +1,103 @@
--- VATRA Admin: staged integration; requires review and owner provisioning in SQL Editor.
--- No existing policies are removed. Do not expose admin_private in Data API settings.
+-- VATRA ADMIN: clean installation snapshot of the live schema as of 2026-12-01.
+-- NOT an upgrade or repair script. For existing installations use VATRA migration history.
+-- Requires the matching VATRA base schema and a disposable staging test first.
+-- Does not create a technical Auth user, copy keys, recreate legacy RPC aliases, or change existing objects.
 begin;
-create schema if not exists admin_private;
-revoke all on schema admin_private from public, anon, authenticated;
-create table if not exists admin_private.admin_staff (
- user_id uuid primary key references auth.users(id) on delete cascade,
- role text not null check(role in ('owner','moderator','analyst')),
- created_at timestamptz not null default now(),
- key_hash text,
- failures integer not null default 0 check(failures between 0 and 5),
- locked_until timestamptz,
- unlocked_session_id uuid,
- unlocked_until timestamptz,
- check((unlocked_session_id is null)=(unlocked_until is null))
+set local lock_timeout='3s';
+set local search_path=public,extensions;
+do $preflight$
+begin
+ if current_user<>'postgres' then raise exception 'Run as the database owner'; end if;
+ if to_regnamespace('admin_private') is not null or to_regclass('public.verification_requests') is not null
+  or exists(select 1 from pg_proc where pronamespace='public'::regnamespace and proname in ('admin_lock','admin_mutate','admin_read','admin_unlock','my_restriction','vatra_my_restriction','verification_state','verification_submit'))
+  or exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname='vatra_admin_exact_report_photo')
+ then raise exception 'Existing ADMIN installation: use verify.sql and VATRA migration history, never reinstall'; end if;
+ if not exists(select 1 from pg_attribute where attrelid=to_regclass('public.accounts') and attname='vatra_id' and atttypid='bigint'::regtype and not attisdropped)
+  or not exists(select 1 from pg_attribute where attrelid=to_regclass('public.post_comments') and attname='person_post-id' and not attisdropped)
+  or to_regclass('public."marketplace_moderation-history"') is null
+  or not exists(select 1 from pg_proc where pronamespace='private'::regnamespace and proname='assign_member-id')
+ then raise exception 'Base VATRA schema differs from this installation snapshot'; end if;
+end
+$preflight$;
+create schema admin_private;
+revoke all on schema admin_private from public, anon, authenticated, service_role;
+grant usage on schema admin_private to authenticated;
+
+create table admin_private."account_restrictions" (
+ "vatra_id" bigint not null,
+ "reason" text not null,
+ "description" text not null,
+ "blocked_at" timestamp with time zone default now() not null,
+ "blocked_until" timestamp with time zone not null,
+ "notice_window-at" timestamp with time zone,
+ "notice_attempts" integer default 0 not null,
+ "notice_used-sent-at" timestamp with time zone,
+ constraint "account_restrictions-description-check" CHECK (char_length(description) >= 3 AND char_length(description) <= 800),
+ constraint "account_restrictions-member-id-fkey" FOREIGN KEY (vatra_id) REFERENCES public.accounts(vatra_id) ON DELETE CASCADE,
+ constraint "account_restrictions-notice-attempts-check" CHECK (notice_attempts >= 0 AND notice_attempts <= 5),
+ constraint "account_restrictions-pkey" PRIMARY KEY (vatra_id),
+ constraint "account_restrictions-reason-check" CHECK (char_length(reason) >= 3 AND char_length(reason) <= 150)
 );
-create table if not exists admin_private.admin_audit (
- id bigint generated always as identity primary key,
- actor uuid not null, action text not null, target text not null,
- reason text not null, before_data jsonb, after_data jsonb,
- created_at timestamptz not null default now()
+alter table admin_private."account_restrictions" enable row level security;
+revoke all on admin_private."account_restrictions" from public, anon, authenticated, service_role;
+
+create table admin_private."admin_audit" (
+ "id" bigint generated always as identity not null,
+ "actor" uuid not null,
+ "action" text not null,
+ "target" text not null,
+ "reason" text not null,
+ "before_data" jsonb,
+ "after_data" jsonb,
+ "created_at" timestamp with time zone default now() not null,
+ constraint "admin_audit-pkey" PRIMARY KEY (id)
 );
-alter table admin_private.admin_staff enable row level security;
-alter table admin_private.admin_audit enable row level security;
-revoke all on all tables in schema admin_private from public, anon, authenticated;
-create or replace function admin_private.current_staff() returns text
-language plpgsql security definer set search_path='' as $$
+alter table admin_private."admin_audit" enable row level security;
+revoke all on admin_private."admin_audit" from public, anon, authenticated, service_role;
+
+create table admin_private."admin_staff" (
+ "user_id" uuid not null,
+ "role" text not null,
+ "created_at" timestamp with time zone default now() not null,
+ "key_hash" text,
+ "failures" integer default 0 not null,
+ "locked_until" timestamp with time zone,
+ "unlocked_session-id" uuid,
+ "unlocked_until" timestamp with time zone,
+ constraint "admin_staff-check" CHECK (("unlocked_session-id" IS NULL) = (unlocked_until IS NULL)),
+ constraint "admin_staff-failures-check" CHECK (failures >= 0 AND failures <= 5),
+ constraint "admin_staff-pkey" PRIMARY KEY (user_id),
+ constraint "admin_staff-role-check" CHECK (role = ANY (ARRAY['owner'::text, 'moderator'::text, 'analyst'::text])),
+ constraint "admin_staff-user-id-fkey" FOREIGN KEY (user_id) REFERENCES auth.users(id) ON DELETE CASCADE
+);
+alter table admin_private."admin_staff" enable row level security;
+revoke all on admin_private."admin_staff" from public, anon, authenticated, service_role;
+
+create table public."verification_requests" (
+ "vatra_id" bigint not null,
+ "request_id" uuid default gen_random_uuid() not null,
+ "status" text default 'pending'::text not null,
+ "statement" text not null,
+ "submitted_at" timestamp with time zone default now() not null,
+ "decided_at" timestamp with time zone,
+ constraint "verification_requests-check" CHECK ((status = 'pending'::text) = (decided_at IS NULL)),
+ constraint "verification_requests-member-id-fkey" FOREIGN KEY (vatra_id) REFERENCES public.accounts(vatra_id) ON DELETE CASCADE,
+ constraint "verification_requests-pkey" PRIMARY KEY (vatra_id),
+ constraint "verification_requests-request-id-key" UNIQUE (request_id),
+ constraint "verification_requests-statement-check" CHECK (char_length(statement) >= 10 AND char_length(statement) <= 1500),
+ constraint "verification_requests-status-check" CHECK (status = ANY (ARRAY['pending'::text, 'approved'::text, 'rejected'::text]))
+);
+alter table public."verification_requests" enable row level security;
+revoke all on public."verification_requests" from public, anon, authenticated, service_role;
+grant all on public."verification_requests" to service_role;
+revoke all on all sequences in schema admin_private from public, anon, authenticated, service_role;
+
+CREATE FUNCTION admin_private.current_staff()
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare r text;
 begin
  if auth.uid() is null then raise exception 'VATRA session required' using errcode='42501'; end if;
@@ -33,19 +106,31 @@ begin
  and exists(select 1 from auth.sessions z where z.user_id=u.id and z.id::text=auth.jwt()->>'session_id' and (z.not_after is null or z.not_after>now()));
  if r is null then raise exception 'Administrator access denied' using errcode='42501'; end if;
  return r;
-end; $$;
-create or replace function admin_private.require_staff() returns text
-language plpgsql security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.current_staff() from public, anon, authenticated, service_role;
+
+CREATE FUNCTION admin_private.require_staff()
+ RETURNS text
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare r text;
 begin
  r:=admin_private.current_staff();
- if not exists(select 1 from admin_private.admin_staff x where x.user_id=auth.uid() and x.unlocked_session_id::text=auth.jwt()->>'session_id' and x.unlocked_until>now()) then
+ if not exists(select 1 from admin_private.admin_staff x where x.user_id=auth.uid() and x."unlocked_session-id"::text=auth.jwt()->>'session_id' and x.unlocked_until>now()) then
   raise exception 'Administrator access key required' using errcode='42501';
  end if;
  return r;
-end; $$;
-create or replace function admin_private.unlock(p_key text) returns jsonb
-language plpgsql security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.require_staff() from public, anon, authenticated, service_role;
+
+CREATE FUNCTION admin_private.unlock(p_key text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare r text; k admin_private.admin_staff%rowtype; sid uuid;
 begin
  r:=admin_private.current_staff();
@@ -73,31 +158,33 @@ begin
    return jsonb_build_object('ok',false,'code','invalid');
   end if;
  end if;
- update admin_private.admin_staff set failures=0,locked_until=null,unlocked_session_id=sid,unlocked_until=now()+interval '30 minutes' where user_id=auth.uid();
+ update admin_private.admin_staff set failures=0,locked_until=null,"unlocked_session-id"=sid,unlocked_until=now()+interval '30 minutes' where user_id=auth.uid();
  insert into admin_private.admin_audit(actor,action,target,reason) values(auth.uid(),'admin_unlock',auth.uid()::text,'Access key verified');
  return jsonb_build_object('ok',true,'role',r,'expires_in',1800);
-end; $$;
-create or replace function admin_private.lock_panel() returns boolean
-language plpgsql security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.unlock(p_key text) from public, anon, authenticated, service_role;
+grant execute on function admin_private.unlock(p_key text) to authenticated;
+
+CREATE FUNCTION admin_private.lock_panel()
+ RETURNS boolean
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 begin
  perform admin_private.current_staff();
- update admin_private.admin_staff set unlocked_session_id=null,unlocked_until=null where user_id=auth.uid() and unlocked_session_id::text=auth.jwt()->>'session_id';
+ update admin_private.admin_staff set "unlocked_session-id"=null,unlocked_until=null where user_id=auth.uid() and "unlocked_session-id"::text=auth.jwt()->>'session_id';
  return true;
-end; $$;
-create or replace function public.admin_unlock(p_key text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.unlock(p_key); $$;
-create or replace function public.admin_lock() returns boolean language sql security invoker set search_path='' as $$ select admin_private.lock_panel(); $$;
-create table if not exists public.verification_requests (
- vatra_id bigint primary key references public.accounts(vatra_id) on delete cascade,
- request_id uuid not null default gen_random_uuid() unique,
- status text not null default 'pending' check(status in ('pending','approved','rejected')),
- statement text not null check(char_length(statement) between 10 and 1500),
- submitted_at timestamptz not null default now(), decided_at timestamptz,
- check((status='pending')=(decided_at is null))
-);
-alter table public.verification_requests enable row level security;
-revoke all on public.verification_requests from public,anon,authenticated;
-create or replace function admin_private.verification_state() returns jsonb
-language plpgsql security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.lock_panel() from public, anon, authenticated, service_role;
+grant execute on function admin_private.lock_panel() to authenticated;
+
+CREATE FUNCTION admin_private.verification_state()
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare a public.accounts%rowtype; req public.verification_requests%rowtype; checks jsonb; verified boolean;
 begin
  select * into a from public.accounts where user_id=auth.uid();
@@ -113,9 +200,16 @@ begin
  'active',not exists(select 1 from public.account_states where vatra_id=a.vatra_id and (state='deleted' or state='blocked' and (blocked_until is null or blocked_until>now())))
  );
  return jsonb_build_object('checks',checks,'eligible',not exists(select 1 from jsonb_each(checks) where value<>'true'::jsonb),'status',case when verified then 'verified' when req.status='approved' then 'revoked' else coalesce(req.status,'none') end,'submitted_at',req.submitted_at,'decided_at',req.decided_at,'retry_at',case when req.status='rejected' then req.decided_at+interval '7 days' end);
-end; $$;
-create or replace function admin_private.verification_submit(p_statement text) returns jsonb
-language plpgsql security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.verification_state() from public, anon, authenticated, service_role;
+grant execute on function admin_private.verification_state() to authenticated;
+
+CREATE FUNCTION admin_private.verification_submit(p_statement text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare a public.accounts%rowtype; st jsonb; msg text:=btrim(coalesce(p_statement,''));
 begin
  if auth.uid() is null then raise exception 'Member required' using errcode='42501'; end if;
@@ -129,35 +223,29 @@ begin
  insert into public.verification_requests(vatra_id,statement) values(a.vatra_id,msg)
  on conflict(vatra_id) do update set request_id=gen_random_uuid(),statement=excluded.statement,status='pending',submitted_at=now(),decided_at=null;
  return admin_private.verification_state();
-end; $$;
-create or replace function public.verification_state() returns jsonb language sql security invoker set search_path='' as $$ select admin_private.verification_state(); $$;
-create or replace function public.verification_submit(p_statement text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.verification_submit(p_statement); $$;
-revoke all on function admin_private.verification_state(),admin_private.verification_submit(text),public.verification_state(),public.verification_submit(text) from public,anon,authenticated;
-grant execute on function admin_private.verification_state(),admin_private.verification_submit(text),public.verification_state(),public.verification_submit(text) to authenticated;
--- Restriction details are separate from the public account-state directory and from clearable audit history.
-create table if not exists admin_private.account_restrictions (
- vatra_id bigint primary key references public.accounts(vatra_id) on delete cascade,
- reason text not null check (char_length(reason) between 3 and 150),
- description text not null check (char_length(description) between 3 and 800),
- blocked_at timestamptz not null default now(),blocked_until timestamptz not null
-);
-alter table admin_private.account_restrictions enable row level security;
-revoke all on table admin_private.account_restrictions from public,anon,authenticated;
-create or replace function admin_private.my_restriction() returns jsonb
-language sql stable security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.verification_submit(p_statement text) from public, anon, authenticated, service_role;
+grant execute on function admin_private.verification_submit(p_statement text) to authenticated;
+
+CREATE FUNCTION admin_private.my_restriction()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
  select jsonb_build_object('reason',b.reason,'description',b.description,'blocked_at',b.blocked_at,'blocked_until',s.blocked_until)
  from public.accounts a join public.account_states s using(vatra_id) join admin_private.account_restrictions b using(vatra_id)
  where a.user_id=auth.uid() and s.state='blocked' and s.blocked_until>now() and b.blocked_until=s.blocked_until
-$$;
-create or replace function public.vatra_my_restriction() returns jsonb language sql stable security invoker set search_path='' as $$ select admin_private.my_restriction(); $$;
-revoke all on function admin_private.my_restriction(),public.vatra_my_restriction() from public,anon,authenticated;
-grant execute on function admin_private.my_restriction(),public.vatra_my_restriction() to authenticated;
+$function$;
+revoke all on function admin_private.my_restriction() from public, anon, authenticated, service_role;
+grant execute on function admin_private.my_restriction() to authenticated;
 
--- Enable only after VATRA's exact post/album reference constraints and INSERT policies are installed.
--- A regular member never receives additional storage privileges. Only a currently
--- unlocked owner can sign the exact private photo identified by a submitted report.
-create or replace function admin_private.can_read_report_photo(p_bucket text,p_path text)
-returns boolean language plpgsql stable security definer set search_path='' as $fn$
+CREATE FUNCTION admin_private.can_read_report_photo(p_bucket text, p_path text)
+ RETURNS boolean
+ LANGUAGE plpgsql
+ STABLE SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 begin
  if p_bucket not in ('post-images','album-photos') or p_path is null or length(p_path)>500 then return false; end if;
  if auth.uid() is null then return false; end if;
@@ -177,15 +265,16 @@ begin
   )
  );
 end;
-$fn$;
-revoke all on function admin_private.can_read_report_photo(text,text) from public,anon,authenticated;
-grant execute on function admin_private.can_read_report_photo(text,text) to authenticated;
-drop policy if exists vatra_admin_exact_report_photo on storage.objects;
-create policy vatra_admin_exact_report_photo on storage.objects for select to authenticated
-using (bucket_id in ('post-images','album-photos') and admin_private.can_read_report_photo(bucket_id,name));
+$function$;
+revoke all on function admin_private.can_read_report_photo(p_bucket text, p_path text) from public, anon, authenticated, service_role;
+grant execute on function admin_private.can_read_report_photo(p_bucket text, p_path text) to authenticated;
 
-create or replace function admin_private.read_data(p_section text,p_search text,p_filter text,p_offset integer) returns jsonb
-language plpgsql security definer set search_path='' as $$
+CREATE FUNCTION admin_private.read_data(p_section text, p_search text, p_filter text, p_offset integer)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare r text; result jsonb; q text:=left(coalesce(p_search,''),200); f text:=coalesce(p_filter,''); o integer:=greatest(0,least(coalesce(p_offset,0),100000));
 begin
  r:=admin_private.require_staff();
@@ -228,7 +317,7 @@ begin
    pr.category,pr.reason,pr.details,pr.photo_path,null::text listing_id,null::text title,null::text description,
    to_jsonb(pr)->>'post_id' post_id,to_jsonb(pr)->>'album_id' album_id,to_jsonb(pr)->>'album_photo_id' album_photo_id,
    pr.created_at,pr.resolution,case when pr.resolved_at is null then 'open' when pr.resolution like 'dismissed:%' then 'dismissed' else 'resolved' end status
-  from public.profile_reports pr left join public.accounts a on a.user_id=pr.reporter_user_id
+  from public.profile_reports pr left join public.accounts a on a.user_id=pr."reporter_user-id"
   union all
   select 'marketplace',c.id::text,c.seller_vatra_id,a.vatra_id,c.kind,c.reason,null::text,null::text,c.listing_id::text,l.title,left(l.description,2000),null::text,null::text,null::text,c.created_at,c.resolution,c.state
   from public.marketplace_cases c left join public.accounts a on a.user_id=c.submitter left join public.marketplace_listings l on l.id=c.listing_id
@@ -265,8 +354,8 @@ begin
  coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) author_name,
  case when m.avatar_path ~ ('^'||c.author_vatra_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end author_avatar_path,
  left(c.body,20000) body,c.created_at,c.moderation_status status,
- c.media_kind,c.media_path,c.person_post_id::text post_id
- from public.post_comments c join public.feed_posts p on p.id=c.person_post_id left join public.accounts a on a.vatra_id=c.author_vatra_id left join auth.users u on u.id=a.user_id left join public.public_profiles pr on pr.vatra_id=c.author_vatra_id left join public.profile_media m on m.vatra_id=c.author_vatra_id
+ c.media_kind,c.media_path,c."person_post-id"::text post_id
+ from public.post_comments c join public.feed_posts p on p.id=c."person_post-id" left join public.accounts a on a.vatra_id=c.author_vatra_id left join auth.users u on u.id=a.user_id left join public.public_profiles pr on pr.vatra_id=c.author_vatra_id left join public.profile_media m on m.vatra_id=c.author_vatra_id
  where p.visibility='public' and p.archived_at is null and (q='' or c.id::text=q or c.author_vatra_id::text=q or strpos(lower(concat_ws(' ',c.body,pr.display_name,u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),lower(q))>0)
  and (f='' or c.moderation_status=f) order by c.created_at desc,c.id desc limit 51 offset o) x;
  when 'communities' then select jsonb_agg(to_jsonb(x)) into result from (select club_id::text id,name,category,left(description,300) description,created_at from public.communities where q='' or club_id::text=q or strpos(lower(name),lower(q))>0 order by created_at desc,club_id desc limit 51 offset o) x;
@@ -277,9 +366,16 @@ begin
  when 'staff' then if r<>'owner' then raise exception 'Owner only' using errcode='42501'; end if; select jsonb_agg(to_jsonb(x)) into result from (select s.user_id::text id,s.role,a.vatra_id::text target,p.display_name name,s.created_at from admin_private.admin_staff s left join public.accounts a on a.user_id=s.user_id left join public.public_profiles p on p.vatra_id=a.vatra_id order by s.created_at desc,s.user_id limit 51 offset o) x;
  else raise exception 'Unknown section'; end case;
  return coalesce(result,'[]'::jsonb);
-end; $$;
-create or replace function admin_private.mutate(p_action text,p_target text,p_value text,p_reason text) returns jsonb
-language plpgsql security definer set search_path='' as $$
+end; $function$;
+revoke all on function admin_private.read_data(p_section text, p_search text, p_filter text, p_offset integer) from public, anon, authenticated, service_role;
+grant execute on function admin_private.read_data(p_section text, p_search text, p_filter text, p_offset integer) to authenticated;
+
+CREATE FUNCTION admin_private.mutate(p_action text, p_target text, p_value text, p_reason text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
 declare r text; target_user uuid; vid bigint; uid uuid; old_data jsonb; new_data jsonb; n integer; until_at timestamptz; ban_reason text; ban_description text; why text:=btrim(coalesce(p_reason,''));
 begin
  r:=admin_private.require_staff();
@@ -317,7 +413,7 @@ begin
     until_at:=case p_value when '1' then now()+interval '1 day' when '7' then now()+interval '7 days' when '30' then now()+interval '30 days' when '365' then now()+interval '365 days' when 'permanent' then 'infinity'::timestamptz else null end;
     if until_at is null then raise exception 'Invalid duration'; end if;
    else until_at:=null; end if;
-   -- Existing VATRA trigger private.vatra_sync_account_state mirrors auth.users.banned_until.
+   -- Existing VATRA trigger private."sync_account-state" mirrors auth.users.banned_until.
    select jsonb_build_object('banned_until',u.banned_until) into old_data from auth.users u where id=target_user and deleted_at is null for update;
    if not found then raise exception 'Auth account unavailable'; end if;
    -- Use finite date for Auth compatibility instead of PostgreSQL infinity.
@@ -362,7 +458,7 @@ begin
   update public.feed_posts set archived_at=case when p_action='post_archive' then now() else null end where id=p_target::uuid returning jsonb_build_object('archived_at',archived_at) into new_data;
  elsif p_action='comment_moderate' then
   if p_value not in ('visible','hidden','possible_spam') then raise exception 'Invalid moderation state'; end if;
-  select jsonb_build_object('status',c.moderation_status) into old_data from public.post_comments c join public.feed_posts p on p.id=c.person_post_id where c.id=p_target::uuid and p.visibility='public' and p.archived_at is null for update of c;
+  select jsonb_build_object('status',c.moderation_status) into old_data from public.post_comments c join public.feed_posts p on p.id=c."person_post-id" where c.id=p_target::uuid and p.visibility='public' and p.archived_at is null for update of c;
   if not found then raise exception 'Comment not found'; end if;
   update public.post_comments set moderation_status=p_value where id=p_target::uuid returning jsonb_build_object('status',moderation_status) into new_data;
  elsif p_action='market_moderate' then
@@ -370,7 +466,7 @@ begin
   select jsonb_build_object('status',moderation_status) into old_data from public.marketplace_listings where id=p_target::uuid for update;
   if not found then raise exception 'Listing not found'; end if;
   update public.marketplace_listings set moderation_status=p_value,moderation_reason=why where id=p_target::uuid returning jsonb_build_object('status',moderation_status) into new_data;
-  insert into public.marketplace_moderation_history(listing_id,seller_vatra_id,actor_id,event,reason) select id,seller_vatra_id,auth.uid(),p_value,why from public.marketplace_listings where id=p_target::uuid;
+  insert into public."marketplace_moderation-history"(listing_id,seller_vatra_id,actor_id,event,reason) select id,seller_vatra_id,auth.uid(),p_value,why from public.marketplace_listings where id=p_target::uuid;
  elsif p_action='case_resolve' then
   if p_value not in ('resolved','dismissed') then raise exception 'Invalid state'; end if;
   update public.marketplace_cases set state=p_value,resolution=why where id=p_target::uuid and state='open' returning jsonb_build_object('status',state) into new_data;
@@ -390,16 +486,70 @@ begin
  else raise exception 'Unknown action'; end if;
  insert into admin_private.admin_audit(actor,action,target,reason,before_data,after_data) values(auth.uid(),p_action,p_target,why,old_data,new_data);
  return jsonb_build_object('ok',true);
-end; $$;
--- Public RPC wrappers run with caller rights. Privileged logic lives outside exposed schema.
-create or replace function public.admin_read(p_section text,p_search text default '',p_filter text default '',p_offset integer default 0) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.read_data(p_section,p_search,p_filter,p_offset); $$;
-create or replace function public.admin_mutate(p_action text,p_target text,p_value text,p_reason text) returns jsonb language sql security invoker set search_path='' as $$ select admin_private.mutate(p_action,p_target,p_value,p_reason); $$;
-revoke all on all functions in schema admin_private from public,anon,authenticated;
-revoke all on function public.admin_read(text,text,text,integer),public.admin_mutate(text,text,text,text) from public,anon,authenticated;
-grant usage on schema admin_private to authenticated;
-grant execute on function admin_private.read_data(text,text,text,integer),admin_private.mutate(text,text,text,text) to authenticated;
-grant execute on function public.admin_read(text,text,text,integer),public.admin_mutate(text,text,text,text) to authenticated;
-revoke all on function public.admin_unlock(text),public.admin_lock() from public,anon,authenticated;
-grant execute on function public.admin_unlock(text),public.admin_lock() to authenticated;
-grant execute on function admin_private.unlock(text),admin_private.lock_panel() to authenticated;
+end; $function$;
+revoke all on function admin_private.mutate(p_action text, p_target text, p_value text, p_reason text) from public, anon, authenticated, service_role;
+grant execute on function admin_private.mutate(p_action text, p_target text, p_value text, p_reason text) to authenticated;
+
+CREATE FUNCTION public.admin_lock()
+ RETURNS boolean
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$ select admin_private.lock_panel(); $function$;
+revoke all on function public.admin_lock() from public, anon, authenticated, service_role;
+grant execute on function public.admin_lock() to authenticated, service_role;
+
+CREATE FUNCTION public.admin_mutate(p_action text, p_target text, p_value text, p_reason text)
+ RETURNS jsonb
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$ select admin_private.mutate(p_action,p_target,p_value,p_reason); $function$;
+revoke all on function public.admin_mutate(p_action text, p_target text, p_value text, p_reason text) from public, anon, authenticated, service_role;
+grant execute on function public.admin_mutate(p_action text, p_target text, p_value text, p_reason text) to authenticated, service_role;
+
+CREATE FUNCTION public.admin_read(p_section text, p_search text DEFAULT ''::text, p_filter text DEFAULT ''::text, p_offset integer DEFAULT 0)
+ RETURNS jsonb
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$ select admin_private.read_data(p_section,p_search,p_filter,p_offset); $function$;
+revoke all on function public.admin_read(p_section text, p_search text, p_filter text, p_offset integer) from public, anon, authenticated, service_role;
+grant execute on function public.admin_read(p_section text, p_search text, p_filter text, p_offset integer) to authenticated, service_role;
+
+CREATE FUNCTION public.admin_unlock(p_key text)
+ RETURNS jsonb
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$ select admin_private.unlock(p_key); $function$;
+revoke all on function public.admin_unlock(p_key text) from public, anon, authenticated, service_role;
+grant execute on function public.admin_unlock(p_key text) to authenticated, service_role;
+
+CREATE FUNCTION public.my_restriction()
+ RETURNS jsonb
+ LANGUAGE sql
+ STABLE
+ SET search_path TO ''
+AS $function$ select admin_private.my_restriction(); $function$;
+revoke all on function public.my_restriction() from public, anon, authenticated, service_role;
+grant execute on function public.my_restriction() to authenticated, service_role;
+
+CREATE FUNCTION public.verification_state()
+ RETURNS jsonb
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$ select admin_private.verification_state(); $function$;
+revoke all on function public.verification_state() from public, anon, authenticated, service_role;
+grant execute on function public.verification_state() to authenticated, service_role;
+
+CREATE FUNCTION public.verification_submit(p_statement text)
+ RETURNS jsonb
+ LANGUAGE sql
+ SET search_path TO ''
+AS $function$ select admin_private.verification_submit(p_statement); $function$;
+revoke all on function public.verification_submit(p_statement text) from public, anon, authenticated, service_role;
+grant execute on function public.verification_submit(p_statement text) to authenticated, service_role;
+
+-- Create the original evidence policy only on a clean staging installation.
+-- If the managed storage owner does not permit this, the transaction rolls back.
+create policy vatra_admin_exact_report_photo on storage.objects for select to authenticated
+ using (bucket_id in ('post-images','album-photos') and admin_private.can_read_report_photo(bucket_id,name));
+notify pgrst,'reload schema';
 commit;
