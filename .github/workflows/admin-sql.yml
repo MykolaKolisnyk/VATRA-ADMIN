@@ -36,7 +36,7 @@ jobs:
           sql < SUPABASE/install.sql
           sql < SUPABASE/owner.sql
           sql -At < SUPABASE/verify.sql | tee /tmp/admin-verify.txt
-          test "$(grep -c '|OK$' /tmp/admin-verify.txt)" = 20
+          test "$(grep -c '|OK$' /tmp/admin-verify.txt)" = 21
           sql < SUPABASE/tests/install-smoke.sql
           if sql < SUPABASE/install.sql > /tmp/admin-repeat.txt 2>&1; then
             echo "Repeated installation unexpectedly succeeded"
@@ -58,7 +58,7 @@ jobs:
           sql < SUPABASE/owner.sql
           sql < SUPABASE/tests/canonical-routine-hashes.sql
           sql -At < SUPABASE/verify.sql | tee /tmp/admin-canonical-verify.txt
-          test "$(grep -c '|OK$' /tmp/admin-canonical-verify.txt)" = 20
+          test "$(grep -c '|OK$' /tmp/admin-canonical-verify.txt)" = 21
           sql < SUPABASE/tests/canonical-install-smoke.sql
           if sql < SUPABASE/install-canonical.sql > /tmp/admin-canonical-repeat.txt 2>&1; then
             echo "Repeated canonical installation unexpectedly succeeded"
@@ -90,3 +90,19 @@ jobs:
           sql admin_canonical_ci -c 'drop policy vatra_admin_exact_report_photo on storage.objects'
           sql admin_canonical_ci -At < SUPABASE/verify.sql | tee /tmp/admin-policy-restored.txt
           cmp /tmp/admin-canonical-verify.txt /tmp/admin-policy-restored.txt
+      - name: Verify audit sequence name transition and access isolation
+        env:
+          TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          sql() { docker exec -i "$TEST_CONTAINER" psql -X -U postgres -d "$1" -v ON_ERROR_STOP=1 "${@:2}"; }
+          sql admin_install_ci -c 'alter sequence admin_private.admin_audit_id_seq rename to "admin_audit-id-seq"'
+          sql admin_install_ci -At < SUPABASE/verify.sql | tee /tmp/admin-sequence-renamed.txt
+          cmp /tmp/admin-verify.txt /tmp/admin-sequence-renamed.txt
+          sql admin_install_ci < SUPABASE/tests/install-smoke.sql
+          sql admin_canonical_ci -c 'grant usage on sequence admin_private."admin_audit-id-seq" to authenticated'
+          sql admin_canonical_ci -At < SUPABASE/verify.sql | tee /tmp/admin-sequence-exposed.txt
+          grep -F 'audit identity sequence|FAIL: audit identity binding or direct access' /tmp/admin-sequence-exposed.txt
+          sql admin_canonical_ci -c 'revoke usage on sequence admin_private."admin_audit-id-seq" from authenticated'
+          sql admin_canonical_ci -At < SUPABASE/verify.sql | tee /tmp/admin-sequence-restored.txt
+          cmp /tmp/admin-canonical-verify.txt /tmp/admin-sequence-restored.txt

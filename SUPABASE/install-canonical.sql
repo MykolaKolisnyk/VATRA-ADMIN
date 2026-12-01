@@ -44,7 +44,7 @@ alter table admin_private."account_restrictions" enable row level security;
 revoke all on admin_private."account_restrictions" from public, anon, authenticated, service_role;
 
 create table admin_private."admin_audit" (
- "id" bigint generated always as identity not null,
+ "id" bigint generated always as identity (sequence name admin_private."admin_audit-id-seq") not null,
  "actor" uuid not null,
  "action" text not null,
  "target" text not null,

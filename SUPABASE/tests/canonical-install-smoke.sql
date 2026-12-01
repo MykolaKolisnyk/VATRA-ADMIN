@@ -1,9 +1,11 @@
--- Run only in disposable admin_canonical_ci after install.sql and owner.sql.
+-- Run only in disposable admin_canonical_ci after install-canonical.sql and owner.sql.
 begin;
 do $$ begin
  if current_database()<>'admin_canonical_ci' or current_user<>'postgres' then raise exception 'CI database required'; end if;
  if (select count(*) from pg_class where relnamespace='admin_private'::regnamespace and relkind='r')<>3 then raise exception 'unexpected private tables'; end if;
  if (select count(*) from pg_proc where pronamespace='admin_private'::regnamespace)<>10 then raise exception 'unexpected private routines'; end if;
+ if to_regclass('admin_private.admin_audit_id_seq') is not null or to_regclass('admin_private."admin_audit-id-seq"') is null or to_regclass(pg_get_serial_sequence('admin_private.admin_audit','id')) is distinct from to_regclass('admin_private."admin_audit-id-seq"') then raise exception 'audit identity sequence name or binding'; end if;
+ if has_sequence_privilege('anon','admin_private."admin_audit-id-seq"','USAGE,SELECT,UPDATE') or has_sequence_privilege('authenticated','admin_private."admin_audit-id-seq"','USAGE,SELECT,UPDATE') or has_sequence_privilege('service_role','admin_private."admin_audit-id-seq"','USAGE,SELECT,UPDATE') then raise exception 'audit identity sequence direct access'; end if;
  if to_regprocedure('public.vatra_my_restriction()') is not null then raise exception 'legacy alias recreated'; end if;
  if exists(select 1 from pg_class where oid in ('admin_private.admin_staff'::regclass,'admin_private.admin_audit'::regclass,'admin_private.account_restrictions'::regclass,'public.verification_requests'::regclass) and (not relrowsecurity or has_table_privilege('authenticated',oid,'SELECT,INSERT,UPDATE,DELETE') or has_table_privilege('anon',oid,'SELECT,INSERT,UPDATE,DELETE'))) then raise exception 'table exposure'; end if;
 end $$;
