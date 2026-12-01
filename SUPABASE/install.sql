@@ -10,7 +10,7 @@ begin
  if current_user<>'postgres' then raise exception 'Run as the database owner'; end if;
  if to_regnamespace('admin_private') is not null or to_regclass('public.verification_requests') is not null
   or exists(select 1 from pg_proc where pronamespace='public'::regnamespace and proname in ('admin_lock','admin_mutate','admin_read','admin_unlock','my_restriction','vatra_my_restriction','verification_state','verification_submit'))
-  or exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname='vatra_admin_exact_report_photo')
+  or exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname in ('vatra_admin_exact_report_photo','admin_exact-report-photo'))
  then raise exception 'Existing ADMIN installation: use verify.sql and VATRA migration history, never reinstall'; end if;
  if not exists(select 1 from pg_attribute where attrelid=to_regclass('public.accounts') and attname='vatra_id' and atttypid='bigint'::regtype and not attisdropped)
   or not exists(select 1 from pg_attribute where attrelid=to_regclass('public.post_comments') and attname='person_post-id' and not attisdropped)
