@@ -67,3 +67,26 @@ jobs:
           grep -q 'Existing ADMIN installation' /tmp/admin-canonical-repeat.txt
           sql -At < SUPABASE/verify.sql | tee /tmp/admin-canonical-after.txt
           cmp /tmp/admin-canonical-verify.txt /tmp/admin-canonical-after.txt
+      - name: Check evidence-policy naming transition and duplicate rejection
+        env:
+          TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          sql() { docker exec -i "$TEST_CONTAINER" psql -X -U postgres -d "$1" -v ON_ERROR_STOP=1 "${@:2}"; }
+          # Both database names are synthetic and created only by this job.
+          sql admin_install_ci -c 'alter policy vatra_admin_exact_report_photo on storage.objects rename to "admin_exact-report-photo"'
+          sql admin_install_ci -At < SUPABASE/verify.sql | tee /tmp/admin-policy-renamed.txt
+          cmp /tmp/admin-verify.txt /tmp/admin-policy-renamed.txt
+          sql admin_install_ci < SUPABASE/tests/install-smoke.sql
+          sql admin_install_ci -c 'alter policy "admin_exact-report-photo" on storage.objects rename to vatra_admin_exact_report_photo'
+          sql admin_canonical_ci -c 'alter policy "admin_exact-report-photo" on storage.objects rename to vatra_admin_exact_report_photo'
+          sql admin_canonical_ci -At < SUPABASE/verify.sql | tee /tmp/admin-policy-legacy.txt
+          cmp /tmp/admin-canonical-verify.txt /tmp/admin-policy-legacy.txt
+          sql admin_canonical_ci < SUPABASE/tests/canonical-install-smoke.sql
+          sql admin_canonical_ci -c 'alter policy vatra_admin_exact_report_photo on storage.objects rename to "admin_exact-report-photo"'
+          sql admin_canonical_ci -c 'create policy vatra_admin_exact_report_photo on storage.objects for select to authenticated using (false)'
+          sql admin_canonical_ci -At < SUPABASE/verify.sql | tee /tmp/admin-policy-duplicate.txt
+          grep -F 'report evidence policy|FAIL: missing or duplicate evidence policy' /tmp/admin-policy-duplicate.txt
+          sql admin_canonical_ci -c 'drop policy vatra_admin_exact_report_photo on storage.objects'
+          sql admin_canonical_ci -At < SUPABASE/verify.sql | tee /tmp/admin-policy-restored.txt
+          cmp /tmp/admin-canonical-verify.txt /tmp/admin-policy-restored.txt
