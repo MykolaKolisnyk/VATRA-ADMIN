@@ -195,7 +195,7 @@ begin
  select exists(select 1 from public.verified_accounts where member_id=a.member_id) into verified;
  checks:=jsonb_build_object(
  'age',a.created_at<=now()-interval '7 days',
- 'photo',exists(select 1 from public.profile_media m join storage.objects o on o.bucket_id='avatars' and o.name=m.avatar_path where m.member_id=a.member_id and m.avatar_path ~ ('^'||a.member_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;)),
+ 'photo',exists(select 1 from public.profile_media m join storage.objects o on o.bucket_id='avatars' and o.name=m.avatar_path where m.member_id=a.member_id and m.avatar_path ~ ('^'||a.member_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$')),
  'public',coalesce((select profile_visibility='public' from public.profile_preferences where member_id=a.member_id),true),
  'post',exists(select 1 from public.feed_posts where author_id=a.user_id and "author_member-id"=a.member_id and visibility='public' and archived_at is null and "shared_post-id" is null and created_at>=now()-interval '30 days' and not is_clip),
  'email',exists(select 1 from auth.users where id=a.user_id and email_confirmed_at is not null and deleted_at is null and (banned_until is null or banned_until<=now())),
@@ -260,10 +260,10 @@ begin
   where r.category='specific_photo' and r.photo_path=p_path
   and (
     (p_bucket='post-images' and to_jsonb(r)->>'post_id' is not null and to_jsonb(r)->>'album_id' is null and to_jsonb(r)->>'album_photo-id' is null
-     and p_path ~ ('^'||r."target_member-id"::text||'/posts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|png|webp)$function$;))
+     and p_path ~ ('^'||r."target_member-id"::text||'/posts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|png|webp)$'))
     or
     (p_bucket='album-photos' and to_jsonb(r)->>'album_id' is not null and to_jsonb(r)->>'album_photo-id' is not null and to_jsonb(r)->>'post_id' is null
-     and p_path ~ ('^'||r."target_member-id"::text||'/albums/'||(to_jsonb(r)->>'album_id')||'/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|jpeg|png|webp)$function$;))
+     and p_path ~ ('^'||r."target_member-id"::text||'/albums/'||(to_jsonb(r)->>'album_id')||'/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[.](jpg|jpeg|png|webp)$'))
   )
  );
 end;
@@ -297,7 +297,7 @@ begin
  when 'users' then select jsonb_agg(to_jsonb(x)) into result from (select a.member_id::text id,coalesce(nullif(btrim(p.display_name),''),nullif(btrim(concat_ws(' ',au.raw_user_meta_data->>'first_name',au.raw_user_meta_data->>'last_name')),''),'Без імені') name,
   case when r='owner' then left(nullif(btrim(au.raw_user_meta_data->>'first_name'),''),120) end first_name,
   case when r='owner' then left(nullif(btrim(au.raw_user_meta_data->>'last_name'),''),120) end last_name,a.created_at,
-  case when m.avatar_path ~ ('^'||a.member_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;) then m.avatar_path end avatar_path,
+  case when m.avatar_path ~ ('^'||a.member_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end avatar_path,
   case when s.state='deleted' then 'deleted' when s.state='blocked' and (s.blocked_until is null or s.blocked_until>now()) then 'blocked' else 'active' end status,
   s.blocked_until,s.changed_at blocked_at,br.reason block_reason,br.description block_description,(v.member_id is not null) verified,(st.user_id is not null) staff
   from public.accounts a join auth.users au on au.id=a.user_id left join public.public_profiles p using(member_id) left join public.profile_media m using(member_id) left join public.account_states s using(member_id) left join public.verified_accounts v using(member_id) left join admin_private.admin_staff st on st.user_id=a.user_id left join admin_private.account_restrictions br on br.member_id=a.member_id and br.blocked_until=s.blocked_until
@@ -307,7 +307,7 @@ begin
  if r<>'owner' then raise exception 'Owner only' using errcode='42501'; end if;
  select jsonb_agg(to_jsonb(x)) into result from (
  select a.member_id::text id,v.request_id::text request_id,coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),p.display_name,'Без імені') name,
- case when m.avatar_path ~ ('^'||a.member_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;) then m.avatar_path end avatar_path,
+ case when m.avatar_path ~ ('^'||a.member_id::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end avatar_path,
  v.statement,v.status,v.submitted_at,v.decided_at
  from public.verification_requests v join public.accounts a using(member_id) join auth.users u on u.id=a.user_id left join public.public_profiles p using(member_id) left join public.profile_media m using(member_id)
  where (f='' or v.status=f) and (q='' or a.member_id::text=q or strpos(lower(coalesce(p.display_name,'')||' '||coalesce(u.raw_user_meta_data->>'first_name','')||' '||coalesce(u.raw_user_meta_data->>'last_name','')),lower(q))>0)
@@ -329,8 +329,8 @@ begin
    case when c.post_id is not null and c.photo_path is not null then 'post-images' when c.album_photo_id is not null and c.photo_path is not null then 'album-photos' end evidence_bucket,
    coalesce(nullif(btrim(concat_ws(' ',ur.raw_user_meta_data->>'first_name',ur.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) reporter_name,
    coalesce(nullif(btrim(concat_ws(' ',ut.raw_user_meta_data->>'first_name',ut.raw_user_meta_data->>'last_name')),''),nullif(btrim(pt.display_name),'')) target_name,
-   case when mt.avatar_path ~ ('^'||c.target::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;) then mt.avatar_path end target_avatar_path,
-   case when mr.avatar_path ~ ('^'||c.reporter::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;) then mr.avatar_path end reporter_avatar_path
+   case when mt.avatar_path ~ ('^'||c.target::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mt.avatar_path end target_avatar_path,
+   case when mr.avatar_path ~ ('^'||c.reporter::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then mr.avatar_path end reporter_avatar_path
   from combined c
   left join public.photo_albums al on al.id::text=c.album_id and al."owner_member-id"=c.target
   left join public.album_photos ap on ap.id::text=c.album_photo_id and ap.album_id=al.id and ap."owner_member-id"=c.target and ap.media_path=c.photo_path
@@ -345,7 +345,7 @@ begin
  when 'posts' then select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id desc) into result from (
  select p.id::text,p."author_member-id"::text target,
  coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) author_name,
- case when m.avatar_path ~ ('^'||p."author_member-id"::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;) then m.avatar_path end author_avatar_path,
+ case when m.avatar_path ~ ('^'||p."author_member-id"::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end author_avatar_path,
  left(p.body,20000) body,p.created_at,case when p.archived_at is null then 'visible' else 'archived' end status,
  p.media_kind,p.media_path,p.media_items,p.is_clip,p."shared_post-id"::text as shared_post_id,p.poll
  from public.feed_posts p left join public.accounts a on a.member_id=p."author_member-id" left join auth.users u on u.id=a.user_id left join public.public_profiles pr on pr.member_id=p."author_member-id" left join public.profile_media m on m.member_id=p."author_member-id"
@@ -354,7 +354,7 @@ begin
  when 'comments' then select jsonb_agg(to_jsonb(x) order by x.created_at desc,x.id desc) into result from (
  select c.id::text,c."author_member-id"::text target,
  coalesce(nullif(btrim(concat_ws(' ',u.raw_user_meta_data->>'first_name',u.raw_user_meta_data->>'last_name')),''),nullif(btrim(pr.display_name),'')) author_name,
- case when m.avatar_path ~ ('^'||c."author_member-id"::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$function$;) then m.avatar_path end author_avatar_path,
+ case when m.avatar_path ~ ('^'||c."author_member-id"::text||'/avatar/[A-Za-z0-9_-]+[.](jpg|jpeg|png|webp)$') then m.avatar_path end author_avatar_path,
  left(c.body,20000) body,c.created_at,c.moderation_status status,
  c.media_kind,c.media_path,c."person_post-id"::text post_id
  from public.post_comments c join public.feed_posts p on p.id=c."person_post-id" left join public.accounts a on a.member_id=c."author_member-id" left join auth.users u on u.id=a.user_id left join public.public_profiles pr on pr.member_id=c."author_member-id" left join public.profile_media m on m.member_id=c."author_member-id"
@@ -403,7 +403,7 @@ begin
    else 'Адміністративна дія' end;
  end if;
  if p_action in ('ban','unban','verify','unverify','staff_set') then
-  if p_target !~ '^[1-9][0-9]{0,18}$function$; then raise exception 'Invalid VATRA ID'; end if;
+  if p_target !~ '^[1-9][0-9]{0,18}$' then raise exception 'Invalid VATRA ID'; end if;
   vid:=p_target::bigint;
   select a.user_id into target_user from public.accounts a where a.member_id=vid for update;
   if target_user is null then raise exception 'Account not found'; end if;
@@ -436,7 +436,7 @@ begin
    insert into admin_private.admin_staff(user_id,role) values(target_user,p_value); new_data:=jsonb_build_object('role',p_value);
   end if;
  elsif p_action in ('verification_approve','verification_reject') then
-  if r<>'owner' or p_target !~ '^[1-9][0-9]{0,18}$function$; then raise exception 'Owner only / invalid target' using errcode='42501'; end if;
+  if r<>'owner' or p_target !~ '^[1-9][0-9]{0,18}$' then raise exception 'Owner only / invalid target' using errcode='42501'; end if;
   vid:=p_target::bigint;
   select a.user_id into target_user from public.accounts a where a.member_id=vid for update;
   if not found or exists(select 1 from admin_private.admin_staff where user_id=target_user) then raise exception 'Invalid member'; end if;
