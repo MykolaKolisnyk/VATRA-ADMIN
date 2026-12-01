@@ -240,7 +240,7 @@ $function$;
 revoke all on function admin_private.my_restriction() from public, anon, authenticated, service_role;
 grant execute on function admin_private.my_restriction() to authenticated;
 
-CREATE FUNCTION admin_private.can_read_report_photo(p_bucket text, p_path text)
+CREATE FUNCTION admin_private."can_read-report-photo"(p_bucket text, p_path text)
  RETURNS boolean
  LANGUAGE plpgsql
  STABLE SECURITY DEFINER
@@ -266,8 +266,8 @@ begin
  );
 end;
 $function$;
-revoke all on function admin_private.can_read_report_photo(p_bucket text, p_path text) from public, anon, authenticated, service_role;
-grant execute on function admin_private.can_read_report_photo(p_bucket text, p_path text) to authenticated;
+revoke all on function admin_private."can_read-report-photo"(p_bucket text, p_path text) from public, anon, authenticated, service_role;
+grant execute on function admin_private."can_read-report-photo"(p_bucket text, p_path text) to authenticated;
 
 CREATE FUNCTION admin_private.read_data(p_section text, p_search text, p_filter text, p_offset integer)
  RETURNS jsonb
@@ -550,6 +550,6 @@ grant execute on function public.verification_submit(p_statement text) to authen
 -- Create the original evidence policy only on a clean staging installation.
 -- If the managed storage owner does not permit this, the transaction rolls back.
 create policy vatra_admin_exact_report_photo on storage.objects for select to authenticated
- using (bucket_id in ('post-images','album-photos') and admin_private.can_read_report_photo(bucket_id,name));
+ using (bucket_id in ('post-images','album-photos') and admin_private."can_read-report-photo"(bucket_id,name));
 notify pgrst,'reload schema';
 commit;
