@@ -1,0 +1,47 @@
+name: Verify ADMIN database installation
+on:
+  pull_request:
+    paths:
+      - 'SUPABASE/**'
+      - '.github/workflows/admin-sql.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17.12
+        env:
+          POSTGRES_PASSWORD: synthetic-ci-password
+          POSTGRES_DB: admin_install_ci
+        options: >-
+          --health-cmd "pg_isready -U postgres -d admin_install_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install on a disposable synthetic database
+        env:
+          TEST_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          sql() { docker exec -i "$TEST_CONTAINER" psql -X -U postgres -d admin_install_ci -v ON_ERROR_STOP=1 "$@"; }
+          sql < SUPABASE/tests/base-fixture.sql
+          sql < SUPABASE/install.sql
+          sql < SUPABASE/owner.sql
+          sql -At < SUPABASE/verify.sql | tee /tmp/admin-verify.txt
+          test "$(grep -c '|OK$' /tmp/admin-verify.txt)" = 20
+          sql < SUPABASE/tests/install-smoke.sql
+          if sql < SUPABASE/install.sql > /tmp/admin-repeat.txt 2>&1; then
+            echo "Repeated installation unexpectedly succeeded"
+            exit 1
+          fi
+          grep -q 'Existing ADMIN installation' /tmp/admin-repeat.txt
+          sql -At < SUPABASE/verify.sql | tee /tmp/admin-after.txt
+          cmp /tmp/admin-verify.txt /tmp/admin-after.txt
