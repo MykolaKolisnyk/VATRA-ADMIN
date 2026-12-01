@@ -33,7 +33,7 @@ select 'restriction notice columns',case when (select count(*) from pg_attribute
 union all
 select 'staff private helpers',case when (select count(*) from pg_proc p where p.pronamespace=to_regnamespace('admin_private') and p.proname in ('current_staff','require_staff') and p.prosecdef and not has_function_privilege('anon',p.oid,'EXECUTE') and not has_function_privilege('authenticated',p.oid,'EXECUTE'))=2 then 'OK' else 'FAIL: helper permissions' end
 union all
-select 'report evidence policy',case when exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname='vatra_admin_exact_report_photo' and cmd='SELECT' and roles='{authenticated}'::name[] and qual like '%admin_private.can_read_report_photo%') then 'OK' else 'FAIL: missing evidence policy' end
+select 'report evidence policy',case when exists(select 1 from pg_policies where schemaname='storage' and tablename='objects' and policyname='vatra_admin_exact_report_photo' and cmd='SELECT' and roles='{authenticated}'::name[] and qual like '%admin_private."can_read-report-photo"%') then 'OK' else 'FAIL: missing evidence policy' end
 union all
 select 'legacy restriction RPC',case when to_regprocedure('public.vatra_my_restriction()') is null then 'OK' else 'TRANSITIONAL: remove after supported VATRA client cutover' end;
 -- After installation and owner.sql, run separately:
