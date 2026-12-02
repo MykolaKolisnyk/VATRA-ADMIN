@@ -22,3 +22,20 @@
 .official-compose{max-width:760px}.official-compose-form{display:grid;gap:12px}.official-title,.official-body{width:100%;padding:12px;border:1px solid var(--line);border-radius:9px;background:var(--surface)}.official-body{resize:vertical;min-height:140px}.official-preview{display:grid;gap:8px;padding:16px;border:1px solid var(--line);border-radius:12px}.official-brand{display:grid;place-items:center;width:42px;height:42px;border-radius:12px;background:#2861d8;color:white;font-size:25px;font-weight:750}.official-preview-copy{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}.official-preview-title{overflow-wrap:anywhere}.official-confirm{display:flex;align-items:center;gap:8px}.official-confirm input{width:auto}.official-compose-form .primary{justify-self:start}
 
 .official-section-copy,.official-feedback{color:var(--muted);line-height:1.6;overflow-wrap:anywhere}.official-feedback:empty{display:none}.official-brand{object-fit:contain;background:transparent}
+
+/* Separate account restriction appeals */
+.appeal-section-copy{margin:0 0 16px;color:var(--muted);line-height:1.6}
+.appeal-card{margin-bottom:14px}
+.appeal-title,.appeal-subheading{overflow-wrap:anywhere}
+.appeal-subheading{font-size:14px;font-weight:650}
+.appeal-text{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.6;max-width:100%}
+.appeal-controls{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.appeal-review-form{display:grid;gap:10px;border-top:1px solid var(--line);padding-top:14px}
+.appeal-response-label{font-weight:650}
+.appeal-response-input{width:100%;min-height:110px;resize:vertical;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--surface)}
+.appeal-decision{width:100%;max-width:320px}
+.appeal-save{justify-self:start}
+.appeal-feedback{color:var(--muted);overflow-wrap:anywhere}
+.appeal-feedback:empty{display:none}
+.appeal-pagination{justify-content:space-between}
+@media(max-width:600px){.appeal-card .content-card-head{flex-wrap:wrap}.appeal-save{width:100%}}
