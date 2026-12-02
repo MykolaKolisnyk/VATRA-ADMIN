@@ -345,9 +345,11 @@ function renderOfficialComposer(){
  const preview=el('div','official-preview'),head=el('strong','','VATRA'),pt=el('strong','official-preview-title'),pb=el('p','official-preview-copy');
  const logo=el('img','official-brand');logo.src='logo/logo_app-icon.webp';logo.alt='VATRA';logo.width=42;logo.height=42;preview.append(logo,head,pt,pb);
  const count=el('small','muted');const update=()=>{pt.textContent=title.value||'Заголовок';pb.textContent=body.value||'Текст сповіщення';count.textContent=body.value.length+' / 2000';};
- title.addEventListener('input',update);body.addEventListener('input',update);update();
+ update();
  const submit=el('button','primary','Надіслати всім');submit.type='submit';
  const confirmBox=el('div','official-confirm'),confirm=el('input','official-check');confirm.type='checkbox';confirm.id='official-confirm';confirm.required=true;
+ const edited=()=>{confirm.checked=false;update();};
+ title.addEventListener('input',edited);body.addEventListener('input',edited);
  const cl=el('label','','Підтверджую розсилку всім користувачам');cl.htmlFor=confirm.id;confirmBox.append(confirm,cl);
  const status=el('p','official-feedback');status.setAttribute('role','status');
  if(officialSending){submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Надсилання…'}
@@ -363,6 +365,7 @@ function renderOfficialComposer(){
   try{
    const digest=await fingerprint(t,b);
    if(session!==boundSession||officialSending!==attempt)return;
+   if(epoch!==pageEpoch||view!=='official'||role!=='owner'){outcome='Розсилку не надіслано. Підтвердьте її повторно.';return}
    let receipt;
    try{
     const saved=readPending();
@@ -418,18 +421,20 @@ function renderRestrictionAppeals(rows){
    const save=el('button','primary appeal-save','Надіслати відповідь');save.type='submit';
    const feedback=el('p','appeal-feedback');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
    form.append(label,input,selectLabel,select,save,feedback);
+   let confirmed=false;
    form.addEventListener('submit',async e=>{
-    e.preventDefault();if(writing||!current())return;
+    e.preventDefault();if(confirmed||writing||!current())return;
     const response=input.value.trim(),status=select.value;
     if(!['resolved','rejected'].includes(status)||[...response].length<1||[...response].length>3000){feedback.textContent='Оберіть рішення та введіть відповідь до 3000 символів.';return}
     writing=true;save.disabled=input.disabled=select.disabled=true;feedback.textContent='Збереження…';
     try{
      const result=await request('/rest/v1/rpc/restriction_appeal_review',{p_id:r.id,p_status:status,p_response:response});
-     if(!current())return;
-     if(result?.ok!==true||result.id!==r.id||result.status!==status){feedback.textContent='Звернення вже розглянуте або недоступне. Оновіть список.';return}
-     await load();
+     if(result?.ok!==true||result.id!==r.id||result.status!==status){if(current())feedback.textContent='Звернення вже розглянуте або недоступне. Оновіть список.';return}
+     confirmed=true;
+     if(current())feedback.textContent='Відповідь збережено.';
+     if(session===boundSession&&view==='appeals'&&role==='owner')await load();
     }catch(_){if(current())feedback.textContent='Не вдалося зберегти відповідь. Спробуйте ще раз.'}
-    finally{writing=false;save.disabled=input.disabled=select.disabled=false}
+    finally{writing=false;save.disabled=input.disabled=select.disabled=confirmed}
    });
    card.append(form);
   }else{card.append(el('h3','appeal-subheading','Відповідь адміністрації'),el('p','appeal-text',r.response||'—'))}
