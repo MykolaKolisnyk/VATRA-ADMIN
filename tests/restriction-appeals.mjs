@@ -25,6 +25,8 @@ async function runAppealTests(source,assert){
  await submit();assert(calls.length===0,"empty response cannot submit");
  input.value="Рішення переглянуто.";select.value="resolved";result={ok:false};
  await submit();assert(calls.length===1&&loadCount===0,"duplicate/rejected review must not report success");
+ assert(all(content).some(n=>n.textContent==="Оновити список"&&n.hidden===false),"Unconfirmed review offers an explicit refresh without discarding the response");
+ assert(input.value==="Рішення переглянуто.","Retain typed response on rejected acknowledgement");
  result={ok:true,id:"wrong-ticket",status:"resolved"};await submit();assert(calls.length===2&&loadCount===0,"mismatched ticket must not report success");
  result={ok:true,id:ticket.id,status:"rejected"};await submit();assert(calls.length===3&&loadCount===0,"mismatched status must not report success");
  result={ok:true,id:ticket.id,status:"resolved"};await submit();assert(calls.length===4&&loadCount===1,"confirmed review refreshes");
@@ -47,6 +49,14 @@ async function runAppealTests(source,assert){
  await newForm.listeners.submit({preventDefault(){}});assert(calls.length===5,"Returning while a review is pending must not repeat the operation");
  settle({ok:true,id:ticket.id,status:"resolved"});await inFlight;pending=null;
  assert(loadCount===2,"A confirmed review refreshes the newly opened appeals list");
+ render([ticket]);find("appeal-response-input").value="Retry stale review";find("appeal-decision").value="resolved";result={ok:false};
+ await find("appeal-review-form").listeners.submit({preventDefault(){}});
+ const refresh=all(content).find(n=>n.textContent==="Оновити список");
+ assert(refresh.hidden===false);const writes=calls.length;
+ await refresh.listeners.click();
+ assert(loadCount===3&&calls.length===writes,"Explicit refresh must not send a second review");
+ context.leave();await refresh.listeners.click();assert(loadCount===3,"Stale refresh cannot navigate after leaving");
+
 }
 
 await runAppealTests(readFileSync("script.js","utf8"),assert.ok);

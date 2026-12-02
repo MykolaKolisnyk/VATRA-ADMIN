@@ -354,16 +354,17 @@ function renderRestrictionAppeals(rows){
    select.required=true;
    const save=el('button','primary appeal-save','Надіслати відповідь');save.type='submit';
    const feedback=el('p','appeal-feedback');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
-   form.append(label,input,selectLabel,select,save,feedback);
+   const refresh=btn('Оновити список',()=>{if(current()&&!writing)void load()});refresh.hidden=true;
+   form.append(label,input,selectLabel,select,save,feedback,refresh);
    let confirmed=false;
    form.addEventListener('submit',async e=>{
     e.preventDefault();if(confirmed||writing||!current())return;
     const response=input.value.trim(),status=select.value;
     if(!['resolved','rejected'].includes(status)||[...response].length<1||[...response].length>3000){feedback.textContent='Оберіть рішення та введіть відповідь до 3000 символів.';return}
-    writing=true;save.disabled=input.disabled=select.disabled=true;feedback.textContent='Збереження…';
+    writing=true;refresh.hidden=true;save.disabled=input.disabled=select.disabled=true;feedback.textContent='Збереження…';
     try{
      const result=await request('/rest/v1/rpc/restriction_appeal_review',{p_id:r.id,p_status:status,p_response:response});
-     if(result?.ok!==true||result.id!==r.id||result.status!==status){if(current())feedback.textContent='Звернення вже розглянуте або недоступне. Оновіть список.';return}
+     if(result?.ok!==true||result.id!==r.id||result.status!==status){if(current()){feedback.textContent='Звернення вже розглянуте або недоступне. Оновіть список.';refresh.hidden=false}return}
      confirmed=true;
      if(current())feedback.textContent='Відповідь збережено.';
      if(session===boundSession&&view==='appeals'&&role==='owner')await load();
