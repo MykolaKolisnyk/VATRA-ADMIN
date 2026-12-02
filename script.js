@@ -327,10 +327,20 @@ function closeAction(){if(!writing){$('actionDialog').close();action=null}}$('cl
 
 function renderOfficialComposer(){
  const pageEpoch=epoch,session=boundSession,content=$('content'),card=el('section','content-card official-compose');
+ const receiptKey='vatra-admin:official-dispatch:v1';
+ const readPending=()=>{
+  const raw=sessionStorage.getItem(receiptKey);if(raw===null)return null;
+  const p=JSON.parse(raw);
+  if(!p||typeof p.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.id)||typeof p.digest!=='string'||!/^[0-9a-f]{64}$/.test(p.digest))throw Error('Некоректний запис розсилки.');
+  return p;
+ };
+ const fingerprint=async(t,b)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([t,b])))),x=>x.toString(16).padStart(2,'0')).join('');
+ const sameReceipt=(a,b)=>!!a&&!!b&&a.id===b.id&&a.digest===b.digest;
  card.append(el('h2','','Офіційне сповіщення VATRA'),el('p','official-section-copy','Повідомлення надійде до розділу сповіщень усіх зареєстрованих користувачів із підтвердженою поштою.'));
  const form=el('form','official-compose-form'),title=el('input','official-title'),body=el('textarea','official-body');
  title.id='official-title';title.required=true;title.maxLength=120;title.placeholder='Наприклад: Оновлення VATRA';body.id='official-body';body.required=true;body.maxLength=2000;body.rows=6;body.placeholder='Текст сповіщення';
- if(officialDraft){title.value=officialDraft.title;body.value=officialDraft.body}
+ const visibleDraft=officialDraft||officialSending;
+ if(visibleDraft){title.value=visibleDraft.title;body.value=visibleDraft.body}
  const tl=el('label','','Заголовок');tl.htmlFor=title.id;const bl=el('label','','Повідомлення');bl.htmlFor=body.id;
  const preview=el('div','official-preview'),head=el('strong','','VATRA'),pt=el('strong','official-preview-title'),pb=el('p','official-preview-copy');
  const logo=el('img','official-brand');logo.src='logo/logo_app-icon.webp';logo.alt='VATRA';logo.width=42;logo.height=42;preview.append(logo,head,pt,pb);
@@ -341,20 +351,38 @@ function renderOfficialComposer(){
  const cl=el('label','','Підтверджую розсилку всім користувачам');cl.htmlFor=confirm.id;confirmBox.append(confirm,cl);
  const status=el('p','official-feedback');status.setAttribute('role','status');
  if(officialSending){submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Надсилання…'}
+ else try{if(readPending())status.textContent='Є непідтверджена розсилка. Введіть той самий заголовок і текст та підтвердьте повторну спробу.'}
+ catch(_){status.textContent='Не вдалося перевірити запис попередньої розсилки. Надсилання недоступне.'}
  form.append(tl,title,bl,body,count,el('h3','','Попередній перегляд'),preview,confirmBox,submit,status);card.append(form);content.append(card);
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(officialSending||!session||session!==boundSession||epoch!==pageEpoch||role!=='owner'||view!=='official'||!confirm.checked)return;
   const t=title.value.trim(),b=body.value.trim();if(!t||!b||t.length>120||b.length>2000){status.textContent='Перевірте заголовок і текст.';return}
   if(officialDraft&&(officialDraft.title!==t||officialDraft.body!==b)){status.textContent='Попередня розсилка ще не підтверджена. Повторіть її з незмінним текстом.';return}
-  const draft=officialDraft||(officialDraft={id:crypto.randomUUID(),title:t,body:b});officialSending=draft;submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Надсилання…';
+  const attempt={title:t,body:b};officialSending=attempt;submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Перевірка…';
   let outcome='';
-  try{const result=await request('/rest/v1/rpc/send_official_notification',{p_id:draft.id,p_title:draft.title,p_body:draft.body});
+  try{
+   const digest=await fingerprint(t,b);
+   if(session!==boundSession||officialSending!==attempt)return;
+   let receipt;
+   try{
+    const saved=readPending();
+    if(saved&&saved.digest!==digest){outcome='Попередня розсилка ще не підтверджена. Введіть її точний заголовок і текст.';if(epoch===pageEpoch&&view==='official')status.textContent=outcome;return}
+    receipt=saved||{id:officialDraft?.id||crypto.randomUUID(),digest};
+    if(officialDraft&&receipt.id!==officialDraft.id)throw Error('Dispatch identity changed');
+    sessionStorage.setItem(receiptKey,JSON.stringify(receipt));
+    if(!sameReceipt(readPending(),receipt))throw Error('Dispatch record unavailable');
+   }catch(_){outcome='Не вдалося зберегти запис розсилки. Запит не надіслано.';if(epoch===pageEpoch&&view==='official')status.textContent=outcome;return}
+   officialDraft={id:receipt.id,title:t,body:b};status.textContent='Надсилання…';
+   const result=await request('/rest/v1/rpc/send_official_notification',{p_id:receipt.id,p_title:t,p_body:b});
    const recipients=result?.recipients;
    if(result?.ok!==true||typeof recipients!=='number'||!Number.isSafeInteger(recipients)||recipients<0)throw Error('Результат не підтверджено');
-   if(session!==boundSession||officialSending!==draft)return;
+   if(session!==boundSession||officialSending!==attempt)return;
+   if(!sameReceipt(readPending(),receipt))throw Error('Dispatch record changed');
+   sessionStorage.removeItem(receiptKey);
+   if(readPending()!==null)throw Error('Dispatch record not cleared');
    officialDraft=null;outcome='Сповіщення створено для '+fmt(result.recipients)+' користувачів.';
    if(epoch===pageEpoch&&view==='official'){title.value=body.value='';confirm.checked=false;update();status.textContent=outcome}
   }catch(_){outcome='Сервер не підтвердив результат. Повторіть із тим самим текстом — повторна відправка використовує той самий ідентифікатор.';if(session===boundSession&&epoch===pageEpoch&&view==='official')status.textContent=outcome}
-  finally{if(session===boundSession&&officialSending===draft){officialSending=null;submit.disabled=title.disabled=body.disabled=confirm.disabled=false;if(epoch!==pageEpoch&&view==='official'&&role==='owner'){await load();if(session===boundSession&&view==='official')notice(outcome)}}}
+  finally{if(session===boundSession&&officialSending===attempt){officialSending=null;submit.disabled=title.disabled=body.disabled=confirm.disabled=false;if(epoch!==pageEpoch&&view==='official'&&role==='owner'){await load();if(session===boundSession&&view==='official')notice(outcome)}}}
  });
 }
