@@ -349,7 +349,8 @@ function renderOfficialComposer(){
   const draft=officialDraft||(officialDraft={id:crypto.randomUUID(),title:t,body:b});officialSending=draft;submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Надсилання…';
   let outcome='';
   try{const result=await request('/rest/v1/rpc/send_official_notification',{p_id:draft.id,p_title:draft.title,p_body:draft.body});
-   if(result?.ok!==true||!Number.isSafeInteger(Number(result.recipients))||Number(result.recipients)<0)throw Error('Результат не підтверджено');
+   const recipients=result?.recipients;
+   if(result?.ok!==true||typeof recipients!=='number'||!Number.isSafeInteger(recipients)||recipients<0)throw Error('Результат не підтверджено');
    if(session!==boundSession||officialSending!==draft)return;
    officialDraft=null;outcome='Сповіщення створено для '+fmt(result.recipients)+' користувачів.';
    if(epoch===pageEpoch&&view==='official'){title.value=body.value='';confirm.checked=false;update();status.textContent=outcome}

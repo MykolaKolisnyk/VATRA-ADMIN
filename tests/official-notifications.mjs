@@ -36,3 +36,19 @@ assert.equal(find("official-title").value,"");
 assert.equal(find("official-title").disabled,false);
 assert.ok(notices.at(-1).includes("2"));
 console.log("VATRA admin: in-flight refresh cannot resend or restore an already dispatched draft.");
+
+// Malformed acknowledgements must preserve the draft and dispatch UUID.
+api.refresh();
+const retryTitle=find("official-title"),retryBody=find("official-body"),retryCheck=find("official-check"),retryForm=find("official-compose-form");
+retryTitle.value="Third";retryBody.value="Uncertain acknowledgement";retryCheck.checked=true;
+const retry=()=>retryForm.listeners.submit({preventDefault(){}});
+const first=calls.length;
+for(const recipients of [null,false,true,"",[],{},"2",-1,1.5,Number.MAX_SAFE_INTEGER+1]){
+ result={ok:true,recipients};await retry();
+ assert.equal(retryTitle.value,"Third","Invalid acknowledgement must not clear the draft");
+ assert.deepEqual(calls.at(-1),calls[first],"Uncertain response must preserve dispatch ID and payload");
+}
+result={ok:true};await retry();assert.equal(retryTitle.value,"Third");
+result={ok:true,recipients:0};await retry();assert.deepEqual(calls.at(-1),calls[first]);
+assert.equal(retryTitle.value,"","A confirmed zero-recipient dispatch is valid");
+console.log("VATRA admin: malformed recipient counts retain the original dispatch for retry.");
