@@ -344,23 +344,25 @@ function renderOfficialComposer(){
  const tl=el('label','','Заголовок');tl.htmlFor=title.id;const bl=el('label','','Повідомлення');bl.htmlFor=body.id;
  const preview=el('div','official-preview'),head=el('strong','','VATRA'),pt=el('strong','official-preview-title'),pb=el('p','official-preview-copy');
  const logo=el('img','official-brand');logo.src='logo/logo_app-icon.webp';logo.alt='VATRA';logo.width=42;logo.height=42;preview.append(logo,head,pt,pb);
- const count=el('small','muted');const update=()=>{pt.textContent=title.value||'Заголовок';pb.textContent=body.value||'Текст сповіщення';count.textContent=body.value.length+' / 2000';};
+ const restore=el('button','official-restore','Відновити текст непідтвердженої розсилки');restore.type='button';restore.hidden=true;
+ const count=el('small','muted');const update=()=>{pt.textContent=title.value||'Заголовок';pb.textContent=body.value||'Текст сповіщення';count.textContent=body.value.length+' / 2000';restore.hidden=!officialDraft||(title.value===officialDraft.title&&body.value===officialDraft.body);};
  update();
  const submit=el('button','primary','Надіслати всім');submit.type='submit';
  const confirmBox=el('div','official-confirm'),confirm=el('input','official-check');confirm.type='checkbox';confirm.id='official-confirm';confirm.required=true;
  const edited=()=>{confirm.checked=false;update();if(session&&session===boundSession&&epoch===pageEpoch&&role==='owner'&&view==='official'&&!officialSending&&!officialDraft)officialUnsent={title:title.value,body:body.value};};
  title.addEventListener('input',edited);body.addEventListener('input',edited);
+ restore.addEventListener('click',()=>{if(!session||session!==boundSession||epoch!==pageEpoch||role!=='owner'||view!=='official'||officialSending||!officialDraft)return;title.value=officialDraft.title;body.value=officialDraft.body;confirm.checked=false;update();status.textContent='Текст відновлено. Підтвердьте повторну спробу.';});
  const cl=el('label','','Підтверджую розсилку всім користувачам');cl.htmlFor=confirm.id;confirmBox.append(confirm,cl);
  const status=el('p','official-feedback');status.setAttribute('role','status');
  if(officialSending){submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Надсилання…'}
  else try{if(readPending())status.textContent='Є непідтверджена розсилка. Введіть той самий заголовок і текст та підтвердьте повторну спробу.'}
  catch(_){status.textContent='Не вдалося перевірити запис попередньої розсилки. Надсилання недоступне.'}
- form.append(tl,title,bl,body,count,el('h3','','Попередній перегляд'),preview,confirmBox,submit,status);card.append(form);content.append(card);
+ form.append(tl,title,bl,body,count,el('h3','','Попередній перегляд'),preview,restore,confirmBox,submit,status);card.append(form);content.append(card);
  form.addEventListener('submit',async e=>{
   e.preventDefault();if(officialSending||!session||session!==boundSession||epoch!==pageEpoch||role!=='owner'||view!=='official'||!confirm.checked)return;
   const t=title.value.trim(),b=body.value.trim();if(!t||!b||t.length>120||b.length>2000){status.textContent='Перевірте заголовок і текст.';return}
   if(officialDraft&&(officialDraft.title!==t||officialDraft.body!==b)){status.textContent='Попередня розсилка ще не підтверджена. Повторіть її з незмінним текстом.';return}
-  const attempt={title:t,body:b};if(!officialDraft)officialUnsent=attempt;officialSending=attempt;submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Перевірка…';
+  const attempt={title:t,body:b};if(!officialDraft)officialUnsent=attempt;officialSending=attempt;submit.disabled=title.disabled=body.disabled=confirm.disabled=restore.disabled=true;status.textContent='Перевірка…';
   let outcome='';
   try{
    const digest=await fingerprint(t,b);
@@ -386,6 +388,6 @@ function renderOfficialComposer(){
    officialDraft=null;officialUnsent=null;outcome='Сповіщення створено для '+fmt(result.recipients)+' користувачів.';
    if(epoch===pageEpoch&&view==='official'){title.value=body.value='';confirm.checked=false;update();status.textContent=outcome}
   }catch(_){outcome='Сервер не підтвердив результат. Повторіть із тим самим текстом — повторна відправка використовує той самий ідентифікатор.';if(session===boundSession&&epoch===pageEpoch&&view==='official')status.textContent=outcome}
-  finally{if(session===boundSession&&officialSending===attempt){officialSending=null;submit.disabled=title.disabled=body.disabled=confirm.disabled=false;if(epoch!==pageEpoch&&view==='official'&&role==='owner'){await load();if(session===boundSession&&view==='official')notice(outcome)}}}
+  finally{if(session===boundSession&&officialSending===attempt){officialSending=null;submit.disabled=title.disabled=body.disabled=confirm.disabled=restore.disabled=false;update();if(epoch!==pageEpoch&&view==='official'&&role==='owner'){await load();if(session===boundSession&&view==='official')notice(outcome)}}}
  });
 }

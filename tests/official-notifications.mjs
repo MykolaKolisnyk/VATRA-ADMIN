@@ -106,3 +106,28 @@ assert.equal(find("official-check").checked,false,"Navigation must never restore
 assert.equal(calls.length,beforeUnsent);assert.equal(store.size,0,"Unsent text remains in memory only");
 api.reload();assert.equal(find("official-title").value,"");assert.equal(find("official-body").value,"");
 console.log("VATRA admin: unsent text retained on navigation, confirmation and session reset remain independent.");
+
+api.enter();
+find("official-title").value="Original pending title";
+find("official-body").value="Original pending message";
+find("official-check").checked=true;
+result={ok:false};
+await find("official-compose-form").listeners.submit({preventDefault(){}});
+const pendingCall=calls.at(-1),priorCount=calls.length;
+find("official-title").value="Edited by mistake";find("official-title").listeners.input();
+find("official-body").value="Edited body";find("official-body").listeners.input();
+assert.equal(find("official-restore").hidden,false);
+find("official-check").checked=true;
+await find("official-compose-form").listeners.submit({preventDefault(){}});
+assert.equal(calls.length,priorCount,"Modified uncertain broadcast is never sent");
+await find("official-restore").listeners.click();
+assert.equal(find("official-title").value,pendingCall.body.p_title);
+assert.equal(find("official-body").value,pendingCall.body.p_body);
+assert.equal(find("official-check").checked,false,"Restoration is not confirmation");
+await find("official-compose-form").listeners.submit({preventDefault(){}});
+assert.equal(calls.length,priorCount);
+find("official-check").checked=true;result={ok:true,recipients:2};
+await find("official-compose-form").listeners.submit({preventDefault(){}});
+assert.deepEqual(calls.at(-1),pendingCall,"Restored retry uses original dispatch identity");
+assert.equal(find("official-restore").hidden,true);
+console.log("VATRA admin: restore uncertain broadcast text in memory, require new confirmation, preserve dispatch identity.");
