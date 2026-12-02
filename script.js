@@ -335,14 +335,14 @@ function renderRestrictionAppeals(rows){
  for(const r of rows){
   if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.id)||!['pending','resolved','rejected'].includes(r.status))continue;
   const card=el('article','content-card appeal-card'),head=el('div','content-card-head');
-  head.append(el('h2','appeal-title','VATRA ID '+String(r.vatra_id)),pill(r.status,({pending:'На розгляді',resolved:'Розглянуто',rejected:'Відхилено'})[r.status]));card.append(head);
+  head.append(el('h2','appeal-title','VATRA ID '+String(r.member_id)),pill(r.status,({pending:'На розгляді',resolved:'Розглянуто',rejected:'Відхилено'})[r.status]));card.append(head);
   const details=el('dl','restriction-details appeal-details');
   for(const [label,key] of [['Подано','created_at'],['Заблоковано','blocked_at'],['Блокування до','blocked_until']]){
    const d=new Date(r[key]);details.append(el('dt','muted',label),el('dd','restriction-value',r[key]&&!isNaN(d)?d.toLocaleString('uk-UA'):'—'));
   }
   card.append(details,el('h3','appeal-subheading','Звернення користувача'),el('p','appeal-text',r.statement||''));
   const controls=el('div','appeal-controls');
-  if(/^[1-9][0-9]{0,18}$/.test(String(r.vatra_id)))controls.append(btn('Переглянути акаунт',()=>go('users',String(r.vatra_id))));
+  if(/^[1-9][0-9]{0,18}$/.test(String(r.member_id)))controls.append(btn('Переглянути акаунт',()=>go('users',String(r.member_id))));
   card.append(controls);
   if(r.status==='pending'){
    const form=el('form','appeal-review-form'),label=el('label','appeal-response-label','Відповідь адміністрації'),input=el('textarea','appeal-response-input');

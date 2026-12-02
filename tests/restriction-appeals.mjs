@@ -13,7 +13,7 @@ async function runAppealTests(source,assert){
  const pill=(v,label)=>make("span","pill",label);
  const go=(...args)=>calls.push({go:args});
  const context=new Function("$","el","btn","pill","go","request","load",`let epoch=1,offset=0,role="owner",view="appeals",writing=false;\n`+source.slice(start)+"\nreturn {render:renderRestrictionAppeals,leave(){epoch++;view='users'}}")(()=>content,make,button,pill,go,request,load);
- const ticket={id:"11111111-1111-4111-8111-111111111111",vatra_id:42,status:"pending",statement:"<img src=x onerror=alert(1)>",blocked_at:"2026-11-30T12:00:00Z",blocked_until:"2026-12-07T12:00:00Z",created_at:"2026-11-30T12:30:00Z"};
+ const ticket={id:"11111111-1111-4111-8111-111111111111",member_id:42,status:"pending",statement:"<img src=x onerror=alert(1)>",blocked_at:"2026-11-30T12:00:00Z",blocked_until:"2026-12-07T12:00:00Z",created_at:"2026-11-30T12:30:00Z"};
  const all=(node)=>[node,...node.children.flatMap(all)];
  const find=cls=>all(content).find(n=>String(n.cls).split(" ").includes(cls));
  const render=(rows)=>{content.children=[];context.render(rows)};
