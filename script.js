@@ -3,11 +3,11 @@
 const config = Object.freeze({url:'https://cxrcycxrlkufozomsxcs.supabase.co',key:'sb_publishable_oKypZDxi8PP1oxSylfh5wQ_H6HxeM-i'});
 const $=id=>document.getElementById(id), el=(tag,cls,text)=>{const a=document.createElement(tag);a.className=[cls||'',...String(cls||'').split(/\s+/).filter(x=>/^[a-z][a-z0-9-]*$/.test(x)&&!x.startsWith('ui-admin-')).map(x=>'ui-admin-'+x+'-001'),'ui-admin-'+tag+'-001'].filter(Boolean).join(' ');if(text!==undefined)a.textContent=String(text);return a}, btn=(label,fn,cls)=>{const b=el('button',cls,label);b.type='button';b.addEventListener('click',fn);return b};
 const labels={active:'Без обмежень',blocked:'Заблокований',deleted:'Видалений',open:'Відкрита',resolved:'Розглянута',dismissed:'Відхилена',visible:'Видимий',archived:'Архівний',hidden:'Прихований',possible_spam:'Можливий спам',pending:'Очікує',approved:'Схвалено',rejected:'Відхилено',expired:'Завершена',owner:'Власник',moderator:'Модератор',analyst:'Аналітик',report:'Скарга',appeal:'Апеляція'};
-const sections={dashboard:['Огляд','dashboard'],users:['Користувачі','users'],verification:['Верифікація','shield'],reports:['Скарги','flag'],posts:['Контент','file'],comments:['Коментарі','message'],market:['Маркетплейс','bag'],cases:['Звернення','inbox'],audit:['Журнал дій','list'],settings:['Технічний режим','settings']};
+const sections={dashboard:['Огляд','dashboard'],users:['Користувачі','users'],verification:['Верифікація','shield'],reports:['Скарги','flag'],official:['Сповіщення','message'],posts:['Контент','file'],comments:['Коментарі','message'],market:['Маркетплейс','bag'],cases:['Звернення','inbox'],audit:['Журнал дій','list'],settings:['Технічний режим','settings']};
 const tabs={posts:[['posts','Дописи'],['comments','Коментарі']]};
 const parentView=k=>k==='cases'?'reports':k==='comments'?'posts':k;
 const defaultFilter=k=>['market','verification'].includes(k)?'pending':'';
-const navGroups=[['',['dashboard','users','verification','reports','posts','market','audit','settings']]];
+const navGroups=[['',['dashboard','users','verification','reports','official','posts','market','audit','settings']]];
 const iconPaths={
  dashboard:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
  users:'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
@@ -31,6 +31,7 @@ const iconPaths={
 function icon(name,cls=''){const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),p=document.createElementNS(ns,'path');for(const [k,v] of Object.entries({viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.7','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true',class:'ui-icon ui-admin-icon-001 '+cls}))svg.setAttribute(k,v);p.setAttribute('class','ui-admin-icon-path-001');p.setAttribute('d',iconPaths[name]||iconPaths.file);svg.append(p);return svg;}
 const columns={"verification":[["name","Користувач"],["id","VATRA ID"],["statement","Заявка"],["status","Статус"],["submitted_at","Подано"]],"users":[["name","Користувач"],["id","VATRA ID"],["status","Стан акаунта"],["created_at","Реєстрація"]],"reports":[["target","VATRA ID"],["reason","Причина"],["details","Подробиці"],["photo_path","Фото (шлях)"],["status","Статус"],["created_at","Дата"],["resolution","Рішення"]],"posts":[["id","ID допису"],["target","Автор"],["body","Текст"],["status","Статус"],["created_at","Дата"]],"comments":[["id","ID"],["target","Автор"],["body","Коментар"],["status","Статус"],["created_at","Дата"]],"market":[["title","Оголошення"],["id","ID"],["target","Продавець"],["price","Ціна"],["currency","Валюта"],["status","Модерація"],["reason","Причина"],["created_at","Дата"]],"cases":[["id","ID звернення"],["listing_id","ID оголошення"],["target","Продавець"],["kind","Тип"],["reason","Причина"],["status","Статус"],["resolution","Рішення"],["created_at","Дата"]],"audit":[["action","Дія"],["target","Об’єкт"],["reason","Причина"],["created_at","Дата"]]};
 const filters={"verification":["pending","approved","rejected"],"users":["active","blocked","verified"],"reports":["open","resolved"],"posts":["visible","archived"],"comments":["visible","possible_spam","hidden"],"market":["pending","approved","rejected"],"cases":["open","resolved","dismissed"]};
+let officialDraft=null,officialSending=null,officialUnsent=null;
 let role='',token='',boundSession=null,view='dashboard',offset=0,search='',filter='',epoch=0,action=null,writing=false,sessionTimer=null;
 const fmt=n=>new Intl.NumberFormat('uk-UA').format(n??0), now=()=>new Date().toISOString();
 function notice(s='',err=false){$('notice').textContent=s;$('notice').className='ui-admin-notice-001'+(err?' error':'')}
@@ -79,7 +80,7 @@ async function request(path,body,auth=true){
 }
 const rpc=(name,args={})=>request('/rest/v1/rpc/admin_'+name,args);
 function reset(){
- epoch++;role='';token='';boundSession=null;clearTimeout(sessionTimer);
+ epoch++;role='';token='';boundSession=null;officialDraft=null;officialSending=null;officialUnsent=null;clearTimeout(sessionTimer);
  $('login').hidden=false;$('shell').hidden=true;$('content').replaceChildren();$('nav').replaceChildren();
  $('accessKey').value='';$('accessKey').type='password';$('toggleKey').replaceChildren(icon('eye'));$('toggleKey').setAttribute('aria-label','Показати ключ');$('toggleKey').setAttribute('aria-pressed','false');
  if($('actionDialog').open)$('actionDialog').close();action=null;notice()
@@ -119,7 +120,7 @@ $('refresh').onclick=()=>load();
 $('toggleKey').onclick=()=>{const field=$('accessKey'),visible=field.type==='password';field.type=visible?'text':'password';$('toggleKey').replaceChildren(icon(visible?'eyeoff':'eye'));$('toggleKey').setAttribute('aria-label',visible?'Приховати ключ':'Показати ключ');$('toggleKey').setAttribute('aria-pressed',String(visible))};
 for(const [id,i] of [['menu','menu'],['refresh','refresh'],['logout','lock'],['toggleKey','eye']])$(id).prepend(icon(i));
 async function data(section,query='',f='',o=0){return rpc('read',{p_section:section,p_search:query,p_filter:f,p_offset:o})}
-async function load(){const tick=++epoch,section=view;notice('Завантаження…');$('content').replaceChildren();try{const d=await data(section==='settings'?'dashboard':section,search,filter,offset);if(tick!==epoch)return;notice();if(section==='dashboard')renderDashboard(d);else if(section==='settings')renderSettings(d);else if(section==='reports')renderReports(d);else if(section==='posts'||section==='comments')renderContent(d,section);else renderTable(d)}catch(err){if(tick!==epoch)return;notice('Не вдалося завантажити дані: '+err.message,true);$('content').append(btn('Повторити',load))}}
+async function load(){const tick=++epoch,section=view;notice('Завантаження…');$('content').replaceChildren();if(section==='official'){notice();renderOfficialComposer();return}try{const d=await data(section==='settings'?'dashboard':section,search,filter,offset);if(tick!==epoch)return;notice();if(section==='dashboard')renderDashboard(d);else if(section==='settings')renderSettings(d);else if(section==='reports')renderReports(d);else if(section==='posts'||section==='comments')renderContent(d,section);else renderTable(d)}catch(err){if(tick!==epoch)return;notice('Не вдалося завантажити дані: '+err.message,true);$('content').append(btn('Повторити',load))}}
 function maintenanceControl(d){
  const p=el('div','maintenance-strip'),left=el('div','maintenance-state'),dot=el('span','status-dot '+(d.maintenance?'warning':'online'));
  left.append(dot,el('strong','ui-admin-strong-part-001',d.maintenance?'Технічні роботи':'Сайт працює'));
@@ -323,3 +324,70 @@ function renderContent(d,section){
 function renderSettings(d){$('content').append(maintenanceControl(d))}
 function openAction(label,act,id,value,opts,name){if(!role||writing)return;action={act,id,value};$('actionTitle').textContent=label;$('actionTarget').textContent=act==='maintenance'?(value==='true'?'VATRA тимчасово стане недоступною для користувачів.':'VATRA знову стане доступною для користувачів.'):name;$('actionError').textContent='';$('banFields').hidden=act!=='ban';$('banReason').required=act==='ban';$('banDescription').required=act==='ban';$('banReason').value='';$('banDescription').value='';$('valueLabel').hidden=!opts;$('actionValue').replaceChildren();if(opts)for(const [v,l] of opts){const o=el('option','ui-admin-option-part-020',l);o.value=v;$('actionValue').append(o)}$('actionValue').value=value;$('actionDialog').showModal()}
 function closeAction(){if(!writing){$('actionDialog').close();action=null}}$('closeDialog').onclick=closeAction;$('cancelAction').onclick=closeAction;$('actionDialog').addEventListener('cancel',e=>{if(writing)e.preventDefault();else action=null});$('actionForm').onsubmit=async e=>{e.preventDefault();if(writing||!action)return;const a={...action};if(!$('valueLabel').hidden)a.value=$('actionValue').value;let reason='';if(a.act==='ban'){const category=$('banReason').value.trim(),description=$('banDescription').value.trim();if(category.length<3||description.length<3){$('actionError').textContent='Вкажіть причину та опис блокування.';return}reason=category+'\n'+description}writing=true;$('confirmAction').disabled=true;$('confirmAction').textContent='Збереження…';try{const session=boundSession;const result=await rpc('mutate',{p_action:a.act,p_target:a.id,p_value:a.value,p_reason:reason});if(!role||session!==boundSession)return;if(result?.ok!==true)throw Error('Сервер не підтвердив виконання дії.');if(a.act==='maintenance'||a.act==='verify'||a.act==='unverify'||a.act==='verification_approve'){try{localStorage.setItem(a.act==='maintenance'?'vatra-maintenance-refresh':'vatra-verification-refresh',String(Date.now()))}catch{}}$('actionDialog').close();action=null;await load();if(role&&session===boundSession)notice('Збережено.')}catch(err){$('actionError').textContent=err.message}finally{writing=false;$('confirmAction').disabled=false;$('confirmAction').textContent='Підтвердити'}};
+
+function renderOfficialComposer(){
+ const pageEpoch=epoch,session=boundSession,content=$('content'),card=el('section','content-card official-compose');
+ const receiptKey='vatra-admin:official-dispatch:v1';
+ const readPending=()=>{
+  const raw=sessionStorage.getItem(receiptKey);if(raw===null)return null;
+  const p=JSON.parse(raw);
+  if(!p||typeof p.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.id)||typeof p.digest!=='string'||!/^[0-9a-f]{64}$/.test(p.digest))throw Error('Некоректний запис розсилки.');
+  return p;
+ };
+ const fingerprint=async(t,b)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify([t,b])))),x=>x.toString(16).padStart(2,'0')).join('');
+ const sameReceipt=(a,b)=>!!a&&!!b&&a.id===b.id&&a.digest===b.digest;
+ card.append(el('h2','','Офіційне сповіщення VATRA'),el('p','official-section-copy','Повідомлення надійде до розділу сповіщень усіх зареєстрованих користувачів із підтвердженою поштою.'));
+ const form=el('form','official-compose-form'),title=el('input','official-title'),body=el('textarea','official-body');
+ title.id='official-title';title.required=true;title.maxLength=120;title.placeholder='Наприклад: Оновлення VATRA';body.id='official-body';body.required=true;body.maxLength=2000;body.rows=6;body.placeholder='Текст сповіщення';
+ const visibleDraft=officialDraft||officialSending||officialUnsent;
+ if(visibleDraft){title.value=visibleDraft.title;body.value=visibleDraft.body}
+ const tl=el('label','','Заголовок');tl.htmlFor=title.id;const bl=el('label','','Повідомлення');bl.htmlFor=body.id;
+ const preview=el('div','official-preview'),head=el('strong','','VATRA'),pt=el('strong','official-preview-title'),pb=el('p','official-preview-copy');
+ const logo=el('img','official-brand');logo.src='logo/logo_app-icon.webp';logo.alt='VATRA';logo.width=42;logo.height=42;preview.append(logo,head,pt,pb);
+ const restore=el('button','official-restore','Відновити текст непідтвердженої розсилки');restore.type='button';restore.hidden=true;
+ const count=el('small','muted');const update=()=>{pt.textContent=title.value||'Заголовок';pb.textContent=body.value||'Текст сповіщення';count.textContent=body.value.length+' / 2000';restore.hidden=!officialDraft||(title.value===officialDraft.title&&body.value===officialDraft.body);};
+ update();
+ const submit=el('button','primary','Надіслати всім');submit.type='submit';
+ const confirmBox=el('div','official-confirm'),confirm=el('input','official-check');confirm.type='checkbox';confirm.id='official-confirm';confirm.required=true;
+ const edited=()=>{confirm.checked=false;update();if(session&&session===boundSession&&epoch===pageEpoch&&role==='owner'&&view==='official'&&!officialSending&&!officialDraft)officialUnsent={title:title.value,body:body.value};};
+ title.addEventListener('input',edited);body.addEventListener('input',edited);
+ restore.addEventListener('click',()=>{if(!session||session!==boundSession||epoch!==pageEpoch||role!=='owner'||view!=='official'||officialSending||!officialDraft)return;title.value=officialDraft.title;body.value=officialDraft.body;confirm.checked=false;update();status.textContent='Текст відновлено. Підтвердьте повторну спробу.';});
+ const cl=el('label','','Підтверджую розсилку всім користувачам');cl.htmlFor=confirm.id;confirmBox.append(confirm,cl);
+ const status=el('p','official-feedback');status.setAttribute('role','status');
+ if(officialSending){submit.disabled=title.disabled=body.disabled=confirm.disabled=true;status.textContent='Надсилання…'}
+ else try{if(readPending())status.textContent='Є непідтверджена розсилка. Введіть той самий заголовок і текст та підтвердьте повторну спробу.'}
+ catch(_){status.textContent='Не вдалося перевірити запис попередньої розсилки. Надсилання недоступне.'}
+ form.append(tl,title,bl,body,count,el('h3','','Попередній перегляд'),preview,restore,confirmBox,submit,status);card.append(form);content.append(card);
+ form.addEventListener('submit',async e=>{
+  e.preventDefault();if(officialSending||!session||session!==boundSession||epoch!==pageEpoch||role!=='owner'||view!=='official'||!confirm.checked)return;
+  const t=title.value.trim(),b=body.value.trim();if(!t||!b||t.length>120||b.length>2000){status.textContent='Перевірте заголовок і текст.';return}
+  if(officialDraft&&(officialDraft.title!==t||officialDraft.body!==b)){status.textContent='Попередня розсилка ще не підтверджена. Повторіть її з незмінним текстом.';return}
+  const attempt={title:t,body:b};if(!officialDraft)officialUnsent=attempt;officialSending=attempt;submit.disabled=title.disabled=body.disabled=confirm.disabled=restore.disabled=true;status.textContent='Перевірка…';
+  let outcome='';
+  try{
+   const digest=await fingerprint(t,b);
+   if(session!==boundSession||officialSending!==attempt)return;
+   if(epoch!==pageEpoch||view!=='official'||role!=='owner'){outcome='Розсилку не надіслано. Підтвердьте її повторно.';return}
+   let receipt;
+   try{
+    const saved=readPending();
+    if(saved&&saved.digest!==digest){outcome='Попередня розсилка ще не підтверджена. Введіть її точний заголовок і текст.';if(epoch===pageEpoch&&view==='official')status.textContent=outcome;return}
+    receipt=saved||{id:officialDraft?.id||crypto.randomUUID(),digest};
+    if(officialDraft&&receipt.id!==officialDraft.id)throw Error('Dispatch identity changed');
+    sessionStorage.setItem(receiptKey,JSON.stringify(receipt));
+    if(!sameReceipt(readPending(),receipt))throw Error('Dispatch record unavailable');
+   }catch(_){outcome='Не вдалося зберегти запис розсилки. Запит не надіслано.';if(epoch===pageEpoch&&view==='official')status.textContent=outcome;return}
+   officialDraft={id:receipt.id,title:t,body:b};officialUnsent=null;status.textContent='Надсилання…';
+   const result=await request('/rest/v1/rpc/send_official_notification',{p_id:receipt.id,p_title:t,p_body:b});
+   const recipients=result?.recipients;
+   if(result?.ok!==true||typeof recipients!=='number'||!Number.isSafeInteger(recipients)||recipients<0)throw Error('Результат не підтверджено');
+   if(session!==boundSession||officialSending!==attempt)return;
+   if(!sameReceipt(readPending(),receipt))throw Error('Dispatch record changed');
+   sessionStorage.removeItem(receiptKey);
+   if(readPending()!==null)throw Error('Dispatch record not cleared');
+   officialDraft=null;officialUnsent=null;outcome='Сповіщення створено для '+fmt(result.recipients)+' користувачів.';
+   if(epoch===pageEpoch&&view==='official'){title.value=body.value='';confirm.checked=false;update();status.textContent=outcome}
+  }catch(_){outcome='Сервер не підтвердив результат. Повторіть із тим самим текстом — повторна відправка використовує той самий ідентифікатор.';if(session===boundSession&&epoch===pageEpoch&&view==='official')status.textContent=outcome}
+  finally{if(session===boundSession&&officialSending===attempt){officialSending=null;submit.disabled=title.disabled=body.disabled=confirm.disabled=restore.disabled=false;update();if(epoch!==pageEpoch&&view==='official'&&role==='owner'){await load();if(session===boundSession&&view==='official')notice(outcome)}}}
+ });
+}
