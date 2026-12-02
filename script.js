@@ -328,12 +328,13 @@ function closeAction(){if(!writing){$('actionDialog').close();action=null}}$('cl
    unlocked owner session on each request; no direct table access. */
 function renderRestrictionAppeals(rows){
  if(!Array.isArray(rows))throw Error('Некоректна відповідь сервера.');
- const content=$('content'),pageEpoch=epoch,pageOffset=offset;
+ const content=$('content'),pageEpoch=epoch,pageOffset=offset,session=boundSession;
+ const current=()=>!!session&&session===boundSession&&epoch===pageEpoch&&view==='appeals'&&role==='owner';
  const explanation=el('p','appeal-section-copy','Тут лише звернення щодо блокування акаунтів. Рішення за зверненням саме по собі не змінює блокування.');
  content.append(explanation);
  if(!rows.length)content.append(el('div','panel','Звернень немає.'));
  for(const r of rows){
-  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.id)||!['pending','resolved','rejected'].includes(r.status))continue;
+  if(!r||typeof r.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(r.id)||!['pending','resolved','rejected'].includes(r.status))continue;
   const card=el('article','content-card appeal-card'),head=el('div','content-card-head');
   head.append(el('h2','appeal-title','VATRA ID '+String(r.member_id)),pill(r.status,({pending:'На розгляді',resolved:'Розглянуто',rejected:'Відхилено'})[r.status]));card.append(head);
   const details=el('dl','restriction-details appeal-details');
@@ -342,7 +343,7 @@ function renderRestrictionAppeals(rows){
   }
   card.append(details,el('h3','appeal-subheading','Звернення користувача'),el('p','appeal-text',r.statement||''));
   const controls=el('div','appeal-controls');
-  if(/^[1-9][0-9]{0,18}$/.test(String(r.member_id)))controls.append(btn('Переглянути акаунт',()=>go('users',String(r.member_id))));
+  if(/^[1-9][0-9]{0,18}$/.test(String(r.member_id)))controls.append(btn('Переглянути акаунт',()=>{if(current())go('users',String(r.member_id))}));
   card.append(controls);
   if(r.status==='pending'){
    const form=el('form','appeal-review-form'),label=el('label','appeal-response-label','Відповідь адміністрації'),input=el('textarea','appeal-response-input');
@@ -355,16 +356,16 @@ function renderRestrictionAppeals(rows){
    const feedback=el('p','appeal-feedback');feedback.setAttribute('role','status');feedback.setAttribute('aria-live','polite');
    form.append(label,input,selectLabel,select,save,feedback);
    form.addEventListener('submit',async e=>{
-    e.preventDefault();if(writing||epoch!==pageEpoch||view!=='appeals'||role!=='owner')return;
+    e.preventDefault();if(writing||!current())return;
     const response=input.value.trim(),status=select.value;
     if(!['resolved','rejected'].includes(status)||[...response].length<1||[...response].length>3000){feedback.textContent='Оберіть рішення та введіть відповідь до 3000 символів.';return}
     writing=true;save.disabled=input.disabled=select.disabled=true;feedback.textContent='Збереження…';
     try{
      const result=await request('/rest/v1/rpc/restriction_appeal_review',{p_id:r.id,p_status:status,p_response:response});
-     if(epoch!==pageEpoch||view!=='appeals')return;
-     if(result?.ok!==true){feedback.textContent='Звернення вже розглянуте або недоступне. Оновіть список.';return}
+     if(!current())return;
+     if(result?.ok!==true||result.id!==r.id||result.status!==status){feedback.textContent='Звернення вже розглянуте або недоступне. Оновіть список.';return}
      await load();
-    }catch(_){if(epoch===pageEpoch&&view==='appeals')feedback.textContent='Не вдалося зберегти відповідь. Спробуйте ще раз.'}
+    }catch(_){if(current())feedback.textContent='Не вдалося зберегти відповідь. Спробуйте ще раз.'}
     finally{writing=false;save.disabled=input.disabled=select.disabled=false}
    });
    card.append(form);
@@ -372,7 +373,7 @@ function renderRestrictionAppeals(rows){
   content.append(card);
  }
  const paging=el('div','appeal-controls appeal-pagination');
- if(pageOffset>0)paging.append(btn('Попередня сторінка',()=>{offset=Math.max(0,pageOffset-25);load()}));
- if(rows.length===25)paging.append(btn('Наступна сторінка',()=>{offset=pageOffset+25;load()}));
+ if(pageOffset>0)paging.append(btn('Попередня сторінка',()=>{if(current()){offset=Math.max(0,pageOffset-25);load()}}));
+ if(rows.length===25)paging.append(btn('Наступна сторінка',()=>{if(current()){offset=pageOffset+25;load()}}));
  if(paging.children.length)content.append(paging);
 }

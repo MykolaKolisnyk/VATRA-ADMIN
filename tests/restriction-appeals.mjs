@@ -12,7 +12,7 @@ async function runAppealTests(source,assert){
  const load=async()=>{loadCount++};
  const pill=(v,label)=>make("span","pill",label);
  const go=(...args)=>calls.push({go:args});
- const context=new Function("$","el","btn","pill","go","request","load",`let epoch=1,offset=0,role="owner",view="appeals",writing=false;\n`+source.slice(start)+"\nreturn {render:renderRestrictionAppeals,leave(){epoch++;view='users'}}")(()=>content,make,button,pill,go,request,load);
+ const context=new Function("$","el","btn","pill","go","request","load",`let epoch=1,offset=0,role="owner",view="appeals",writing=false,boundSession={};\n`+source.slice(start)+"\nreturn {render:renderRestrictionAppeals,leave(){epoch++;view='users'}}")(()=>content,make,button,pill,go,request,load);
  const ticket={id:"11111111-1111-4111-8111-111111111111",member_id:42,status:"pending",statement:"<img src=x onerror=alert(1)>",blocked_at:"2026-11-30T12:00:00Z",blocked_until:"2026-12-07T12:00:00Z",created_at:"2026-11-30T12:30:00Z"};
  const all=(node)=>[node,...node.children.flatMap(all)];
  const find=cls=>all(content).find(n=>String(n.cls).split(" ").includes(cls));
@@ -25,14 +25,16 @@ async function runAppealTests(source,assert){
  await submit();assert(calls.length===0,"empty response cannot submit");
  input.value="Рішення переглянуто.";select.value="resolved";result={ok:false};
  await submit();assert(calls.length===1&&loadCount===0,"duplicate/rejected review must not report success");
- result={ok:true};await submit();assert(calls.length===2&&loadCount===1,"confirmed review refreshes");
- assert(calls[1].path==="/rest/v1/rpc/restriction_appeal_review","dedicated review RPC");
- assert(calls[1].body.p_id===ticket.id&&calls[1].body.p_status==="resolved","review bound to correct ticket");
+ result={ok:true,id:"wrong-ticket",status:"resolved"};await submit();assert(calls.length===2&&loadCount===0,"mismatched ticket must not report success");
+ result={ok:true,id:ticket.id,status:"rejected"};await submit();assert(calls.length===3&&loadCount===0,"mismatched status must not report success");
+ result={ok:true,id:ticket.id,status:"resolved"};await submit();assert(calls.length===4&&loadCount===1,"confirmed review refreshes");
+ assert(calls[3].path==="/rest/v1/rpc/restriction_appeal_review","dedicated review RPC");
+ assert(calls[3].body.p_id===ticket.id&&calls[3].body.p_status==="resolved","review bound to correct ticket");
  render([{...ticket,status:"rejected",response:"Відповідь адміністрації"}]);
  assert(!find("appeal-review-form"),"closed ticket cannot be reviewed again");
  assert(all(content).some(n=>n.textContent==="Відповідь адміністрації"),"response shown");
  render([ticket]);const stale=find("appeal-review-form");find("appeal-response-input").value="Текст";find("appeal-decision").value="resolved";context.leave();
- await stale.listeners.submit({preventDefault(){}});assert(calls.length===2,"stale view cannot submit");
+ await stale.listeners.submit({preventDefault(){}});assert(calls.length===4,"stale view cannot submit");
 }
 
 await runAppealTests(readFileSync("script.js","utf8"),assert.ok);
